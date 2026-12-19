@@ -1,27 +1,25 @@
 from rest_framework.response import Response
-from typing import Optional, Dict, Any, Type, List
+from typing import Optional, Dict, Any
 from rest_framework import serializers
 import re
 import random
 import requests
-from rest_framework import serializers
 from django.core.mail import EmailMultiAlternatives
 from django.template import Template, Context
-from rest_framework import status
-from rest_framework_simplejwt.tokens import TokenError, AccessToken
 import string
 import secrets
 from rest_framework.exceptions import ValidationError
 import base64
 import binascii
 import uuid
-import random
 from io import BytesIO
 from django.core.files.base import ContentFile
-from rest_framework import serializers
 from PIL import Image, ImageFile
 import six
 from decimal import Decimal
+from urllib.parse import urlparse
+
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 def response_message_utils(
         message:str=None,
@@ -106,10 +104,6 @@ def is_valid_contact_number(conctact_number) -> bool:
     
     # Accept only digits if not blank
     return bool(re.match(r'^\d+$', conctact_number))
-
-def is_valid_input_int(input) -> bool:
-    # Accept only digits if not blank
-    return bool(re.match(r'^\d+$', input))
 
 #Regex for input(string) that only accepts letters
 def is_valid_input_str(input_str) -> bool:
@@ -200,6 +194,7 @@ class CustomIntegerField(serializers.IntegerField):
     
 class CustomDecimalField(serializers.DecimalField):
     def __init__(self, blank_message=None, required_message=None, **kwargs):
+        self.custom_blank_message = blank_message
         error_messages = kwargs.get("error_messages", {})
 
         if required_message:
@@ -217,69 +212,6 @@ class CustomDecimalField(serializers.DecimalField):
         return super().run_validation(data)
 
     
-class CustomEmailField(serializers.EmailField):
-
-    def __init__(self, blank_message, required_message, **kwargs):
- 
-        self.custom_blank_message = blank_message
-        self.custom_required_message = required_message
-
-        # Set allow_blank to True only if blank_message is provided
-        if blank_message:
-            kwargs["allow_blank"] = True
-
-        super().__init__(**kwargs)
-
-        # Inject custom error messages
-        if self.custom_required_message:
-            self.error_messages["required"] = self.custom_required_message
-        if self.custom_blank_message:
-            self.error_messages["blank"] = self.custom_blank_message
-
-    def run_validation(self, data=serializers.empty):
-        if data == '' and self.blank_message:
-            raise_validation(self.blank_message)
-        return super().run_validation(data)
-    
-    def get_error_messages(self):
-        messages = super().get_error_messages()
-        if self.required_message:
-            messages["required"] = self.required_message
-        return messages
-
-
-class CustomBooleanField(serializers.BooleanField):
-
-    def __init__(self, blank_message, required_message, **kwargs):
- 
-        self.custom_blank_message = blank_message
-        self.custom_required_message = required_message
-
-        # Set allow_blank to True only if blank_message is provided
-        if blank_message:
-            kwargs["allow_blank"] = True
-
-        super().__init__(**kwargs)
-
-        # Inject custom error messages
-        if self.custom_required_message:
-            self.error_messages["required"] = self.custom_required_message
-        if self.custom_blank_message:
-            self.error_messages["blank"] = self.custom_blank_message
-
-    def run_validation(self, data=serializers.empty):
-        if data == '' and self.blank_message:
-            raise_validation(self.blank_message)
-        return super().run_validation(data)
-    
-    def get_error_messages(self):
-        messages = super().get_error_messages()
-        if self.required_message:
-            messages["required"] = self.required_message
-        return messages
-
-
-
 def send_password_to_email(
     subject=None,
     message=None,
@@ -321,40 +253,6 @@ def send_password_to_email(
     email.send(fail_silently=False)
 
 
-def get_user_from_token(request, user):
-
-    #get the 'Authorization' from the header
-    auth_header = request.headers.get('Authorization', None)
-
-    #check if the 'Authorization' header is missing or doesn't start with Bearer
-    if not auth_header or not auth_header.startswith('Bearer '):
-        return response_message_utils(
-            errors="Missing or invalid Authorization header",
-            status_code=status.HTTP_401_UNAUTHORIZED
-        )
-    
-    try:
-        # Extract the token part from the Authorization header
-        auth_header_token = auth_header.split(' ')[1]
-    except IndexError:
-        return response_message_utils(
-            message="Malformed Authorization header",
-            status_code=status.HTTP_401_UNAUTHORIZED
-        )
-    
-    try:
-        #parse the token using AccessToken
-        access_token = AccessToken(auth_header_token)
-
-        #extract the user_id claim, convert to string and remove hyphens
-        return str(access_token["user_id"])
-    except TokenError as e:
-        #handle invalid or expired tokens by returning a 401 Unauthorized
-        return response_message_utils(
-            errors="Expired or invalid token",
-            status_code=status.HTTP_401_UNAUTHORIZED
-        )
-    
 class Base64ImageField(serializers.ImageField):
     def to_internal_value(self, data):
 
@@ -365,10 +263,25 @@ class Base64ImageField(serializers.ImageField):
         if isinstance(data, six.string_types) and data.startswith(("https://")):
             try:
 
-                response = requests.get(data, timeout=10)
-                response.raise_for_status()
+                if urlparse(data).hostname != "res.cloudinary.com":
+                    self.fail("invalid_image")
 
-                buffer = BytesIO(response.content)
+                with requests.get(
+                    data,
+                    timeout=10,
+                    allow_redirects=False,
+                    stream=True
+                ) as response:
+                    if response.status_code != 200:
+                        self.fail("invalid_image")
+
+                    content = bytearray()
+                    for chunk in response.iter_content(1024 * 1024):
+                        content.extend(chunk)
+                        if len(content) > MAX_IMAGE_BYTES:
+                            self.fail("invalid_image")
+
+                buffer = BytesIO(content)
 
                 # Use Pillow to validate the image
                 ImageFile.LOAD_TRUNCATED_IMAGES = True
@@ -386,52 +299,45 @@ class Base64ImageField(serializers.ImageField):
                 buffer.seek(0)
                 return ContentFile(buffer.read(), name=file_name)
 
-            except Exception as e:
-                self.fail("Invalid image")
+            except Exception:
+                self.fail("invalid_image")
 
         if isinstance(data, six.string_types):
-            # Debug: Print first 100 chars of input
-            print(f"Input data (first 100 chars): {data[:100]}...")
-
             # Handle data URI
             if ';base64,' in data:
-                header, data = data.split(';base64,')
-                print(f"Extracted header: {header}")
+                _, data = data.split(';base64,')
+
+            if len(data) > MAX_IMAGE_BYTES * 4 // 3 + 4:
+                self.fail("invalid_image")
 
             try:
                 # Decoded base64
                 decoded_file = base64.b64decode(data)
-                print("Base64 decoded successfully")
-                
+
                 # Use a more forgiving image parser
                 ImageFile.LOAD_TRUNCATED_IMAGES = True
                 buffer = BytesIO(decoded_file)
-                
+
                 # Try to open the image
                 try:
                     image = Image.open(buffer)
-                    print(f"Image format detected: {image.format}")
-                    
+
                     # Verify without closing
                     image.load()
-                    print("Image loaded and verified")
-                    
+
                     # Get extension
                     extension = image.format.lower()
                     extension = 'jpg' if extension == 'jpeg' else extension
-                    print(f"Using extension: {extension}")
-                    
+
                     # Reset buffer
                     buffer.seek(0)
                     file_name = f"{uuid.uuid4().hex[:12]}.{extension}"
                     return ContentFile(buffer.read(), name=file_name)
-                    
-                except Exception as e:
-                    print(f"Image opening failed: {str(e)}")
+
+                except Exception:
                     self.fail('invalid_image')
-                    
-            except (ValueError, TypeError, binascii.Error) as e:
-                print(f"Base64 decoding failed: {str(e)}")
+
+            except (ValueError, TypeError, binascii.Error):
                 self.fail('invalid_image')
 
         return super().to_internal_value(data)
@@ -474,21 +380,65 @@ def decode_base64_image_from_csv(data):
         file_name = f"{uuid.uuid4().hex[:12]}.{extension}"
         return ContentFile(buffer.read(), name=file_name)
 
-    except Exception as e:
-        print("BAD IMAGE BASE64:", data[:100])
-        raise serializers.ValidationError(f"Invalid image file: {e}")
-           
+    except Exception:
+        raise serializers.ValidationError("Invalid image file.")
+
+
+def str_to_bool(value):
+    return str(value).strip().upper() == "TRUE"
+
+
+def format_list_field(value):
+    if isinstance(value, list) and value:
+        return ", ".join(str(v).upper() for v in value)
+    return "N/A"
+
+
+def parse_char_list_string(value):
+    if not value:
+        return None
+
+    if isinstance(value, list):
+        return ",".join(str(v).upper() for v in value)
+
+    if not isinstance(value, str):
+        return str(value).upper()
+
+    text = value.strip()
+
+    if text.startswith("[") and text.endswith("]"):
+        inner = text[1:-1]
+        parts = inner.split(",")
+
+        chars = []
+        for p in parts:
+            c = p.strip().strip("'").strip('"')
+            if c:
+                chars.append(c)
+
+        joined = "".join(chars)
+        joined = joined.replace("\\N", ",")
+
+        return joined.upper()
+
+    return text.upper()
 
 
 def split_ids_and_slugs(ids_or_no):
     valid_uuids = []
     valid_slugs = []
 
+    if not ids_or_no:
+        return valid_uuids, valid_slugs
+
+    if isinstance(ids_or_no, (str, uuid.UUID)):
+        ids_or_no = [ids_or_no]
+
     for val in ids_or_no:
-            try:
-                valid_uuids.append(uuid.UUID(str(val)))
-            except (ValueError, TypeError, AttributeError):
-                valid_slugs.append(val)
+        try:
+            valid_uuids.append(uuid.UUID(str(val)))
+        except (ValueError, TypeError, AttributeError):
+            valid_slugs.append(val)
 
     return valid_uuids, valid_slugs
 

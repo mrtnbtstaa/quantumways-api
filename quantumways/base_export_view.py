@@ -1,10 +1,13 @@
-from rest_framework import generics, mixins, status
-from rest_framework.parsers import MultiPartParser
+import logging
+
+from rest_framework import generics, status
 from quantumways.permissions import HasFeatureAccess
 from rest_framework.permissions import IsAuthenticated
-from quantumways.utils import response_message_utils, extract_first_error_message, split_ids_and_slugs
+from quantumways.utils import response_message_utils, split_ids_and_slugs
 from quantumways.export_to_excel import export_to_excel
 from django.db.models import Q
+
+logger = logging.getLogger(__name__)
 
 class BaseExportView(generics.CreateAPIView):
 
@@ -55,6 +58,12 @@ class BaseExportView(generics.CreateAPIView):
         try:
             
             ids_or_no = self.request.data.get(self.ids_or_no)
+            if not ids_or_no:
+                return response_message_utils(
+                    message="No ids or no found",
+                    status_code=status.HTTP_400_BAD_REQUEST
+                )
+
             # Extract and get the uuids or slugs(control no, pr number, voucher id)
             valid_uuids, valid_slugs = split_ids_and_slugs(ids_or_no)
 
@@ -104,10 +113,9 @@ class BaseExportView(generics.CreateAPIView):
             )
 
 
-        except Exception as e:
-            print("[DEBUG] HEADERS TYPE:", type(self.headers))
-            print("[DEBUG] HEADERS VALUE:", self.headers)
+        except Exception:
+            logger.exception("Excel export failed")
             return response_message_utils(
-                message=f"Something went wrong while exporting your excel {e}",
+                message="Something went wrong while exporting your excel",
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
             )

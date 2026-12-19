@@ -1,6 +1,6 @@
 from django.db.models.signals import post_save, post_delete
 from django.dispatch import receiver
-from .models import PurchaseOrder, PurchaseItem
+from .models import PurchaseItem
 from django.db.models import Sum
 import logging
 logger = logging.getLogger(__name__)

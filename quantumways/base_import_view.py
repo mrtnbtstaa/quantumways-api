@@ -20,7 +20,7 @@ class BaseImportView(mixins.CreateModelMixin, generics.GenericAPIView):
 
         try:
 
-            if 'multipart/form-data' in self.request.content_type:
+            if (self.request.content_type or '').startswith('multipart/form-data'):
 
                 serializer = self.get_serializer(data=request.data)
 
@@ -41,8 +41,8 @@ class BaseImportView(mixins.CreateModelMixin, generics.GenericAPIView):
                     status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE
                 )
 
-        except Exception as e:
+        except Exception:
             return response_message_utils(
-                message=f"Something went wrong while importing your excel {e}",
+                message="Something went wrong while importing your excel",
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
             )

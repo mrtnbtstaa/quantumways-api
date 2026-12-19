@@ -1,6 +1,6 @@
 from rest_framework.permissions import BasePermission
 from quantumways.constants import Role
-from permission_app.models import UserFeaturePermission, Feature
+from permission_app.models import UserFeaturePermission
 
 class HasFeatureAccess(BasePermission):
 
@@ -68,7 +68,7 @@ class HasUserRolePermission(BasePermission):
         # Accessing the role of the user through the reverse relation: User -> UserRole (related_name='user_role')
         user_role = getattr(user, 'user_role', None)
 
-        return user_role.role in roles
+        return bool(user_role) and user_role.role in roles
 
 # Admin Permission
 class IsAdmin(HasUserRolePermission):

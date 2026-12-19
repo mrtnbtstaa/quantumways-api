@@ -59,18 +59,8 @@ class BaseFeatureViewSet(
     }
 
     def get_throttles(self):
-        if self.request.method == "POST":
+        if self.request.method in {"POST", "DELETE", "PUT", "PATCH"}:
             return [TokenBucketThrottle()]
-        
-        if self.request.method == "DELETE":
-            return [TokenBucketThrottle()]
-        
-        if self.request.method == "PUT":
-            return [TokenBucketThrottle()]
-        
-        if self.request.method == "PATCH":
-            return [TokenBucketThrottle()]
-        
         return super().get_throttles()
 
     def base_get_queryset(self):
@@ -94,8 +84,8 @@ class BaseFeatureViewSet(
 
         search = self.request.query_params.get('search')
         
-        # Apply search filter if both search and item to search set
-        if search:
+        # Apply search filter only to list actions; detail/update must not be narrowed by ?search=
+        if getattr(self, 'action', None) == 'list' and search and self.item_to_search:
 
             query = Q()
             for field in self.item_to_search:
@@ -145,10 +135,16 @@ class BaseFeatureViewSet(
         serializer = self.get_serializer(data=request.data, context={"user": request.user}, many=self.many)
         serializer.is_valid(raise_exception=True)
 
-        instance = self.perform_create(serializer)
-        
+        self.perform_create(serializer)
+        instance = serializer.instance
+
         if hasattr(self, 'log_activity'):
-            self.log_activity(request, instance) # Invoke the activity log
+            self.log_activity(
+                request,
+                instance,
+                self.created_activity_type_message,
+                self.created_activity_changes_message
+            )
 
         return response_message_utils(
             message=self.success_create_message,
@@ -157,16 +153,20 @@ class BaseFeatureViewSet(
 
     def handle_update(self, request, partial):
 
-        instance = self.model.objects.filter(id=self.kwargs.get(self.lookup_field)).first()
-        # instance = self.get_object()
-        
+        instance = self.get_object()
+
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
 
-        if hasattr(self, 'log_activity'):
-            self.log_activity(request, instance) # Invoke the activity log
-
         self.perform_update(serializer)
+
+        if hasattr(self, 'log_activity'):
+            self.log_activity(
+                request,
+                serializer.instance,
+                self.update_activity_type_message,
+                self.update_activity_changes_message
+            )
 
         return response_message_utils(
             message=self.success_update_message,

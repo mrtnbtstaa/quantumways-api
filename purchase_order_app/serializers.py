@@ -1,23 +1,14 @@
 from rest_framework import serializers
 from .models import PurchaseOrder, PurchaseItem, PurchaseAdditionalInformation, PurchaseProject, PurchaseVendee
-from quantumways.utils import is_field_empty, is_valid_input_int, raise_validation, CustomCharField, CustomIntegerField, CustomDecimalField, CustomBooleanField, decode_base64_image_from_csv
-from quantumways.utils import Base64ImageField
+from quantumways.utils import is_field_empty, raise_validation, CustomCharField, CustomIntegerField, CustomDecimalField, str_to_bool
 # from quantumways.constants import RequestStatus
-import csv
-from io import TextIOWrapper
 from quantumways.services.services import create_bulk_items
 from collections import defaultdict
-import base64
 from django.db import transaction
-from django.core.files.base import ContentFile
-import uuid
-from math import ceil
-from PIL import Image, ImageFile
 from io import BytesIO
 from openpyxl import load_workbook
-from decimal import Decimal
 from django.db.models import Sum
-from datetime import datetime, date
+from datetime import datetime
 from master_list_app.models import Supplier, Product
 
 class AddPurchaseItemsInTopManagementSerializer(serializers.ModelSerializer):
@@ -340,9 +331,6 @@ class ImportXlxsInPurchaseOrdersSerializer(serializers.Serializer):
     excel_file = serializers.FileField()
 
     @staticmethod
-    def str_to_bool(val):
-        return str(val).strip().upper() == "TRUE"
-
     def validate(self, attrs):
         file = attrs.get("excel_file")
         if not file.name.endswith('.xlsx'):
@@ -383,8 +371,8 @@ class ImportXlxsInPurchaseOrdersSerializer(serializers.Serializer):
                         "document_revisions": first["Document Revisions"],
                         "pr_no": first["PR Number"],
                         "po_date": datetime.strptime(first["PO Date"], '%m/%d/%y').date(),
-                        "cash_payment": ImportXlxsInPurchaseOrdersSerializer.str_to_bool(first["Cash Payment"]),
-                        "cheque_payment": ImportXlxsInPurchaseOrdersSerializer.str_to_bool(first["Cheque Payment"]),
+                        "cash_payment": str_to_bool(first["Cash Payment"]),
+                        "cheque_payment": str_to_bool(first["Cheque Payment"]),
                         "total_amount": 0
                     }
                 
@@ -430,7 +418,7 @@ class ImportXlxsInPurchaseOrdersSerializer(serializers.Serializer):
 
                     PurchaseAdditionalInformation.objects.create(
                         purchase_order=purchase_order,
-                        for_delivery=ImportXlxsInPurchaseOrdersSerializer.str_to_bool(first.get("For Delivery", False)),
+                        for_delivery=str_to_bool(first.get("For Delivery", False)),
                         for_pick_up_by=first.get("For pick up by", ""),
                         for_pick_up_by_text=first.get("For pick up by text", ""),
                         remarks=first["Remarks"]

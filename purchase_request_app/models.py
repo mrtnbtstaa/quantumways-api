@@ -3,7 +3,6 @@ from quantumways.models import TimestampModel
 import uuid
 from cloudinary_storage.storage import MediaCloudinaryStorage
 from quantumways.constants import RequestStatus
-from django.db.models import Max
 
 class PurchaseRequest(TimestampModel):
 

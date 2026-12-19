@@ -103,7 +103,7 @@ class BaseCommentView(
             )
         except Exception as e:
             return response_message_utils(
-                message=f"Something went wrong while processing your requests {e}",
+                message="Something went wrong while processing your requests",
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
@@ -119,9 +119,14 @@ class BaseCommentView(
                 status_code=status.HTTP_200_OK
             )
 
+        except Http404:
+            return response_message_utils(
+                message="No object id found",
+                status_code=status.HTTP_404_NOT_FOUND
+            )
         except Exception as e:
             return response_message_utils(
-                message=f"qweqwe Something went wrong while processing your requests {e}",
+                message="Something went wrong while processing your requests",
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         

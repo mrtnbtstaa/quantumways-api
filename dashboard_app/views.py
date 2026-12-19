@@ -1,7 +1,7 @@
 from quantumways.utils import response_message_utils
 from rest_framework import generics, status
 from purchase_request_app.models import PurchaseRequest
-from purchase_order_app.models import PurchaseOrder 
+from purchase_order_app.models import PurchaseOrder
 from delivery_record_app.models import DeliveryRecord
 from activity_log_app.models import ActivityLog
 from datetime import timedelta
@@ -35,9 +35,10 @@ from .serializers import (
 class TotalCountV1View(generics.ListAPIView):
 
     permission_classes = [IsAuthenticated]
+    error_message = "Something went wrong while processing the requests"
 
     def get_queryset(self):
-        
+
         today = now().date()
 
         date_param = self.request.query_params.get("date")  # Date query param
@@ -49,7 +50,7 @@ class TotalCountV1View(generics.ListAPIView):
         elif date_param == "last_month":
             start_date = today - timedelta(days=31)
         else:
-            start_date = today # Fallback to today 
+            start_date = today # Fallback to today
 
         pr_count = PurchaseRequest.objects.filter(created_at__date__gte=start_date).count()
         po_count = PurchaseOrder.objects.filter(created_at__date__gte=start_date).count()
@@ -63,29 +64,24 @@ class TotalCountV1View(generics.ListAPIView):
 
     def list(self, request, *args, **kwargs):
 
-        try:
-            
-            data = self.get_queryset()
 
-            return response_message_utils(
-                message="Total counts",
-                data=data,
-                status_code=status.HTTP_200_OK
-            )
+        data = self.get_queryset()
 
-        except Exception as e:
-            return response_message_utils(
-                message="Something went wrong while processing the requests",
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-        
+        return response_message_utils(
+            message="Total counts",
+            data=data,
+            status_code=status.HTTP_200_OK
+        )
+
+
 
 class TotalCountV2View(generics.ListAPIView):
 
     permission_classes = [IsAuthenticated]
+    error_message = "Something went wrong while processing the requests"
 
     def get_queryset(self):
-        
+
         today = timezone.localdate()
 
         first_day = today.replace(day=1)
@@ -122,41 +118,35 @@ class TotalCountV2View(generics.ListAPIView):
 
     def list(self, request, *args, **kwargs):
 
-        try:
-            
-            data = self.get_queryset()
 
-            return response_message_utils(
-                message="Total counts",
-                data=data,
-                status_code=status.HTTP_200_OK
-            )
+        data = self.get_queryset()
 
-        except Exception as e:
-            return response_message_utils(
-                message="Something went wrong while processing the requests",
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-        
+        return response_message_utils(
+            message="Total counts",
+            data=data,
+            status_code=status.HTTP_200_OK
+        )
+
+
 
 class RepairTrackerViews(generics.ListAPIView):
 
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        
+
         current_year = timezone.localdate().year
 
         return (
             ServiceRepair.objects
             .filter(created_at__year=current_year, date_completed__isnull=False)
             .values('tools_equipment')
-            .annotate(total_repairs=Count('id')) 
+            .annotate(total_repairs=Count('id'))
         )
 
 
     def get(self, request, *args, **kwargs):
-        
+
         queryset = self.filter_queryset(self.get_queryset())
 
         page = self.paginate_queryset(queryset)
@@ -171,17 +161,17 @@ class RepairTrackerViews(generics.ListAPIView):
             ]
 
             return self.get_paginated_response(data)
-    
+
 
 class TotalRepairViews(generics.ListAPIView):
 
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        
+
         current_year = timezone.localdate().year
         today = timezone.localdate()
-        
+
         first_service = (
             ServiceRepair.objects
             .filter(tools_equipment=OuterRef('tools_equipment'))
@@ -225,7 +215,7 @@ class TotalRepairViews(generics.ListAPIView):
 
 
     def get(self, request, *args, **kwargs):
-        
+
         return response_message_utils(
             message="List of total repairs",
             data=self.get_queryset()
@@ -239,6 +229,7 @@ class PurchaseRequestView(
     permission_classes = [IsAuthenticated]
     lookup_url_kwarg = 'uuid_or_no'
     lookup_field = 'id'
+    error_message = "Something went wrong while processing your requests"
 
     def get_serializer_class(self):
 
@@ -254,9 +245,9 @@ class PurchaseRequestView(
 
         base_qs = self.base_queryset()
 
-        lookup = self.kwargs.get(self.lookup_url_kwarg) 
+        lookup = self.kwargs.get(self.lookup_url_kwarg)
         try:
-            uuid_val = uuid.UUID(lookup) 
+            uuid_val = uuid.UUID(lookup)
             return base_qs.filter(id=uuid_val)
         except ValueError:
             return base_qs.filter(pr_no=lookup)
@@ -271,50 +262,13 @@ class PurchaseRequestView(
                 past_24_hrs = now - timedelta(hours=24)
                 return base_qs.filter(created_at__gte=past_24_hrs)
             return self.get_lookup()
-        
+
         return self.get_lookup()
 
     def get(self, request, *args, **kwargs):
 
-        try:
-            
-            if kwargs.get(self.lookup_url_kwarg):
 
-                queryset = self.get_queryset().first()
-
-                if not queryset:
-                    return response_message_utils(
-                        message="No purchase requests found",
-                        status_code=status.HTTP_404_NOT_FOUND
-                    )
-
-                serializer = self.get_serializer(queryset, many=False)
-
-                return response_message_utils(
-                    message="Purchase Requests",
-                    data=serializer.data,
-                    status_code=status.HTTP_200_OK
-                )
-        
-            queryset = self.get_queryset()
-
-            serializer = self.get_serializer(queryset, many=True)
-
-            return response_message_utils(
-                message="List of purchase requests",
-                data=serializer.data,
-                status_code=status.HTTP_200_OK
-            )
-
-        except Exception as e:
-            return response_message_utils(
-                message="Something went wrong while processing your requests",
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-        
-    def delete(self, request, *args, **kwargs):
-
-        try:
+        if kwargs.get(self.lookup_url_kwarg):
 
             queryset = self.get_queryset().first()
 
@@ -323,20 +277,45 @@ class PurchaseRequestView(
                     message="No purchase requests found",
                     status_code=status.HTTP_404_NOT_FOUND
                 )
-            
-            queryset.delete()
+
+            serializer = self.get_serializer(queryset, many=False)
 
             return response_message_utils(
-                message="Successfully delete the purchase requests",
+                message="Purchase Requests",
+                data=serializer.data,
                 status_code=status.HTTP_200_OK
             )
 
-        except Exception as e:
+        queryset = self.get_queryset()
+
+        serializer = self.get_serializer(queryset, many=True)
+
+        return response_message_utils(
+            message="List of purchase requests",
+            data=serializer.data,
+            status_code=status.HTTP_200_OK
+        )
+
+
+    def delete(self, request, *args, **kwargs):
+
+
+        queryset = self.get_queryset().first()
+
+        if not queryset:
             return response_message_utils(
-                message="Something went wrong while processing your requests",
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
+                message="No purchase requests found",
+                status_code=status.HTTP_404_NOT_FOUND
             )
-        
+
+        queryset.delete()
+
+        return response_message_utils(
+            message="Successfully delete the purchase requests",
+            status_code=status.HTTP_200_OK
+        )
+
+
 
 class ActivityLogView(
     generics.GenericAPIView
@@ -344,6 +323,7 @@ class ActivityLogView(
 
     permission_classes = [IsAuthenticated]
     serializer_class = ListActivityLogSerializer
+    error_message = "Something went wrong while processing your requests"
 
 
     def get_queryset(self):
@@ -354,30 +334,25 @@ class ActivityLogView(
 
     def get(self, request, *args, **kwargs):
 
-        try:
-            
-            queryset = self.get_queryset()
 
-            serializer = self.get_serializer(queryset, many=True)
+        queryset = self.get_queryset()
 
-            return response_message_utils(
-                message="List of Activity logs",
-                data=serializer.data,
-                status_code=status.HTTP_200_OK
-            )
-                
-        except Exception as e:
-            return response_message_utils(
-                message="Something went wrong while processing your requests",
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-        
+        serializer = self.get_serializer(queryset, many=True)
+
+        return response_message_utils(
+            message="List of Activity logs",
+            data=serializer.data,
+            status_code=status.HTTP_200_OK
+        )
+
+
 
 class UpcomingBirthdayView(
     generics.GenericAPIView
 ):
     serializer_class = ListOfUpcomingBirthdaySerializer
     permission_classes = [IsAuthenticated]
+    error_message = "Something went wrong while processing your requests"
 
     def base_queryset(self):
         return User.objects.select_related('user_information', 'user_profile').filter(user_role__role__in=Role.ROLES)
@@ -407,24 +382,18 @@ class UpcomingBirthdayView(
 
     def get(self, request, *args, **kwargs):
 
-        try:
-            
-            queryset = self.get_queryset()
 
-            serializer = self.get_serializer(queryset, many=True)
+        queryset = self.get_queryset()
 
-            return response_message_utils(
-                message="List of upcoming birthday",
-                data=serializer.data,
-                status_code=status.HTTP_200_OK
-            )
-                
-        except Exception as e:
-            return response_message_utils(
-                message=f"Something went wrong while processing your requests {e}",
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-        
+        serializer = self.get_serializer(queryset, many=True)
+
+        return response_message_utils(
+            message="List of upcoming birthday",
+            data=serializer.data,
+            status_code=status.HTTP_200_OK
+        )
+
+
 
 
 class UpcomingMaintenanceView(
@@ -432,6 +401,7 @@ class UpcomingMaintenanceView(
 ):
 
     permission_classes = [IsAuthenticated]
+    error_message = "Something went wrong while processing your requests"
 
     def base_queryset(self):
         return Equipment.objects.all()
@@ -461,22 +431,16 @@ class UpcomingMaintenanceView(
 
     def get(self, request, *args, **kwargs):
 
-        try:
-            
-            queryset = self.get_queryset()
+
+        queryset = self.get_queryset()
 
 
-            return response_message_utils(
-                message="List of upcoming maintenance",
-                data=queryset,
-                status_code=status.HTTP_200_OK
-            )
-                
-        except Exception as e:
-            return response_message_utils(
-                message="Something went wrong while processing your requests",
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
+        return response_message_utils(
+            message="List of upcoming maintenance",
+            data=queryset,
+            status_code=status.HTTP_200_OK
+        )
+
 
 
 class UpcomingMaintenanceViewV2(generics.ListAPIView):
@@ -490,10 +454,10 @@ class UpcomingMaintenanceViewV2(generics.ListAPIView):
 
         today = timezone.localdate()
         return Equipment.objects.filter(next_pm__gt=today).order_by('created_at')
-    
+
 
     def get(self, request, *args, **kwargs):
-        
+
         serializer = self.get_serializer(self.get_queryset())
 
         paginated = self.list(serializer)
@@ -503,7 +467,3 @@ class UpcomingMaintenanceViewV2(generics.ListAPIView):
             data=paginated.data,
             status_code=status.HTTP_200_OK
         )
-    
-
-        
-

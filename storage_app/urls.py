@@ -1,5 +1,5 @@
 from django.urls import path, include
-from .views import FoldersView, FileView, FileViewSet, FileZipDownloadView
+from .views import FoldersView, FileViewSet, FileZipDownloadView
 from rest_framework.routers import DefaultRouter
 
 router = DefaultRouter()

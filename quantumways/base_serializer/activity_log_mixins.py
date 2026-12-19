@@ -15,7 +15,7 @@ class ActivityLogMixin:
 
     unique_control_no = None
 
-    def log_activity(self, request, instance):
+    def log_activity(self, request, instance, activity_type=None, changes=None):
         """
             Only add log if "unique_control_no" is not None
         """
@@ -29,8 +29,8 @@ class ActivityLogMixin:
 
         create_activity_log(
             request=request,
-            activity_type=self.created_activity_type_message,
+            activity_type=activity_type or self.created_activity_type_message,
             content_object=instance,
             unique_no=unique_no,
-            changes=f"{self.created_activity_changes_message} #{unique_no}"
+            changes=f"{changes or self.created_activity_changes_message} #{unique_no}"
         )

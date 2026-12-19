@@ -495,7 +495,6 @@ class UpdateDeliveryRecordSerializer(serializers.ModelSerializer):
         existing_items = {str(item.id): item for item in instance.items.all()}
         # Update existing delivery items
         for item_data in items_data:
-            print(item_data)
             item_id = str(item_data.get("delivery_item_id"))
 
             if item_id and item_id in existing_items:

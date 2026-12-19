@@ -1,7 +1,6 @@
 from rest_framework import serializers
 from .models import Folder, File
 from quantumways.utils import raise_validation
-from django.contrib.auth import get_user_model
 from django.core.validators import FileExtensionValidator
 import os
 import mimetypes
@@ -9,8 +8,6 @@ import cloudinary.uploader
 import re
 import uuid
 from django.core.exceptions import ObjectDoesNotExist
-
-User = get_user_model()
 
 # ALLOWED MIMETYPES
 ALLOWED_MIME_TYPES = [
@@ -86,12 +83,8 @@ class CreateFolderSerializers(serializers.ModelSerializer):
     def create(self, validated_data):
 
         user = self.context.get('user')
-        parent = None
-        try:
-            folder_id = validated_data.pop('folder_id', None)
-            parent = Folder.objects.get(id=folder_id)
-        except:
-            pass
+        folder_id = validated_data.pop('folder_id', None)
+        parent = Folder.objects.get(id=folder_id) if folder_id else None
 
         return Folder.objects.create(
             folder_name=validated_data['folder_name'],
@@ -113,14 +106,8 @@ class ListFolderSerializer(serializers.ModelSerializer):
 
         data = super().to_representation(instance)
 
-        owner = data.pop('owner')
-
-        try:
-            user = User.objects.get(id=owner)
-        except User.DoesNotExist:
-            raise_validation("No user found")
-
-        data["uploaded_by"] = get_uploaded_by(user)
+        data.pop('owner')
+        data["uploaded_by"] = get_uploaded_by(instance.owner)
 
         return data
     
@@ -131,7 +118,7 @@ class ListFileDetailSerializer(serializers.ModelSerializer):
     file_url = serializers.URLField(source='url')
 
     def get_file_type(self, obj):
-        guessed_ext = mimetypes.guess_extension(getattr(obj, 'mime_type', None))
+        guessed_ext = mimetypes.guess_extension(getattr(obj, 'mime_type', None)) or ""
 
         return guessed_ext.lstrip(".")
 
@@ -148,9 +135,24 @@ class ListFileDetailSerializer(serializers.ModelSerializer):
         for unit in ['bytes', 'KB', 'MB']:
             if size < 1024:
                 data["file_size"] = f"{size:.2f} {unit}"
+                break
             size /= 1024
 
         return data
+
+
+class ListSubFolderSerializer(serializers.ModelSerializer):
+
+    folder_id = serializers.UUIDField(source="id")
+    uploaded_by = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Folder
+        fields = ['folder_id', 'folder_name', 'owner', 'uploaded_by']
+
+    def get_uploaded_by(self, obj):
+        return get_uploaded_by(obj.owner)
+
 
 class ListFolderDetailSerializer(serializers.ModelSerializer):
 
@@ -185,23 +187,12 @@ class ListFolderDetailSerializer(serializers.ModelSerializer):
         return list(reversed(previous_folders))
 
     def get_sub_folder(self, obj):
-        sub_folders = obj.subfolders.all()
-
-        data = ListFolderDetailSerializer(
+        sub_folders = obj.subfolders.select_related('owner')
+        return ListSubFolderSerializer(
             sub_folders,
             many=True,
             context=self.context,
         ).data
-
-        uploaded_by = get_uploaded_by(obj.owner)
-
-        for item in data:
-            item["uploaded_by"] = uploaded_by
-            item.pop("previous", None)
-            item.pop("files", None)
-            item.pop("sub_folder", None)
-
-        return data
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -268,14 +259,16 @@ class FileUploadSerializer(serializers.Serializer):
     def create(self, validated_data):
 
         files = validated_data['files']
-        folder_id = validated_data["folder_id"]
+        folder_id = validated_data.get("folder_id")
       
         user = self.context.get('user')
 
-        try:
-            parent_folder = Folder.objects.get(id=folder_id)
-        except Folder.DoesNotExist:
-            parent_folder = None
+        parent_folder = None
+        if folder_id:
+            try:
+                parent_folder = Folder.objects.get(id=folder_id)
+            except Folder.DoesNotExist:
+                pass
             
 
         results = []
@@ -330,7 +323,6 @@ class FileUploadSerializer(serializers.Serializer):
                 )
                 results.append(instance)
             except Exception as e:
-                print("EXCEPTION: ",e)
                 results.append({"name": file_obj.name, "error": str(e), "status": "failed"})
 
         return results
@@ -348,7 +340,7 @@ class ListFileDetailSerializer(serializers.ModelSerializer):
     
     def get_file_type(self, obj):
 
-        guessed_ext = mimetypes.guess_extension(getattr(obj, 'mime_type', None))
+        guessed_ext = mimetypes.guess_extension(getattr(obj, 'mime_type', None)) or ""
 
         return guessed_ext.lstrip(".")
     
@@ -361,11 +353,10 @@ class ListFileDetailSerializer(serializers.ModelSerializer):
         for unit in ['bytes', 'KB', 'MB']:
             if size < 1024:
                 data["file_size"] = f"{size:.2f} {unit}"
+                break
             size /= 1024
 
-        user_owner = User.objects.get(id=instance.owner.id)
-
-        data["uploaded_by"] = get_uploaded_by(user_owner)
+        data["uploaded_by"] = get_uploaded_by(instance.owner)
 
         return data
 
@@ -378,7 +369,6 @@ class ListFileDetailSerializer(serializers.ModelSerializer):
 class ZipDownloadFileSerializer(serializers.Serializer):
 
     ids = serializers.ListField(
-        child=serializers.CharField(),
+        child=serializers.UUIDField(),
         allow_empty=False
     )
-    zip_name = serializers.CharField(required=False, default="files")

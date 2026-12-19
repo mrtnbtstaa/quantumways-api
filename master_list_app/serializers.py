@@ -7,7 +7,6 @@ from collections import defaultdict
 from datetime import datetime
 from django.db.models import Q
 from .models import EquipmentStatus, EquipmentSnapshot
-import ast
 from collections import Counter
 from django.db.models import OuterRef, Subquery
 from service_repair_app.models import ServiceRepair
@@ -51,9 +50,6 @@ class ImportxlsxInMasterListSuppliersSerializer(serializers.Serializer):
     excel_file = serializers.FileField()
 
     @staticmethod
-    def str_to_bool(val):
-        return str(val).strip().upper() == "TRUE"
-
     def validate(self, attrs):
         file = attrs.get("excel_file")
         if not file.name.endswith('.xlsx'):
@@ -290,9 +286,6 @@ class ImportxlsxInMasterListProductsSerializer(serializers.Serializer):
     excel_file = serializers.FileField()
 
     @staticmethod
-    def str_to_bool(val):
-        return str(val).strip().upper() == "TRUE"
-
     def validate(self, attrs):
         file = attrs.get("excel_file")
         if not file.name.endswith('.xlsx'):
@@ -527,9 +520,6 @@ class ImportxlsxInMasterListEquipmentsSerializer(serializers.Serializer):
     excel_file = serializers.FileField()
 
     @staticmethod
-    def str_to_bool(val):
-        return str(val).strip().upper() == "TRUE"
-
     def validate(self, attrs):
         file = attrs.get("excel_file")
         if not file.name.endswith('.xlsx'):
@@ -619,9 +609,6 @@ class ImportxlsxInMasterListEquipmentsV2Serializer(serializers.Serializer):
     excel_file = serializers.FileField()
 
     @staticmethod
-    def str_to_bool(val):
-        return str(val).strip().upper() == "TRUE"
-
     def validate(self, attrs):
         file = attrs.get("excel_file")
         if not file.name.endswith('.xlsx'):
@@ -717,7 +704,6 @@ class ImportxlsxInMasterListEquipmentsV2Serializer(serializers.Serializer):
 
                 created_equipments.extend(created_items)
 
-                print(len(created_items))
 
                 equipment_map = defaultdict(list)
 
@@ -735,11 +721,9 @@ class ImportxlsxInMasterListEquipmentsV2Serializer(serializers.Serializer):
                     try:
                         
                         if snap.sr_no:
-                            print(f"SR NO EXIST")
                             # Find all imported rows with the same sr no
                             matches = Equipment.objects.order_by('created_at').filter(sr_no=snap.sr_no, is_created_equipment=False)
                         else:
-                            print(f"SR NO NOT EXIST")
                             # If sr_no is empty/null, match by equipment_no
                             matches = Equipment.objects.filter(
                                 Q(sr_no__isnull=True) | Q(sr_no=None) | Q(sr_no="N/A"),
@@ -747,9 +731,8 @@ class ImportxlsxInMasterListEquipmentsV2Serializer(serializers.Serializer):
                             )
 
                         if matches.exists():
-                            print(f"Matches exists run!")
                             eq = matches.first()
-                            
+
                             if snap.sr_no:
                                 original_ids[eq.sr_no] = (eq.pk, snap)
                             else:
@@ -761,7 +744,6 @@ class ImportxlsxInMasterListEquipmentsV2Serializer(serializers.Serializer):
                     
                 for _, (pk, snap) in original_ids.items():
                     
-                    print(f"PK: {pk}")
 
                     Equipment.objects.filter(pk=pk).update(
                         is_created_equipment=True
@@ -788,21 +770,6 @@ class ImportxlsxInMasterListEquipmentsV2Serializer(serializers.Serializer):
             raise_validation(failed_imports)
         
         return created_equipments
-
-
-class StrictCharField(serializers.CharField):
-
-    def to_internal_value(self, data):
-        if not isinstance(data, str):
-            self.fail("invalid")
-        return super().to_internal_value(data)
-    
-class StrictIntegerField(serializers.IntegerField):
-
-    def to_internal_value(self, data):
-        if not isinstance(data, int):
-            self.fail("invalid")
-        return super().to_internal_value(data)
 
 
 class CreateEquipmentV2Serializer(serializers.ModelSerializer):
@@ -1380,9 +1347,6 @@ class ImportxlsxInMasterListEquipmentsV3Serializer(serializers.Serializer):
     excel_file = serializers.FileField()
 
     @staticmethod
-    def str_to_bool(val):
-        return str(val).strip().upper() == "TRUE"
-
     def validate(self, attrs):
         file = attrs.get("excel_file")
         if not file.name.endswith('.xlsx'):

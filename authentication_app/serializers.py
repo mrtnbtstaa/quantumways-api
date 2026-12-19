@@ -91,7 +91,6 @@ class CustomLoginObtainPairSerializer(TokenObtainPairSerializer):
             picture = getattr(user_profile, "picture", None)
             if picture:
                 profile = picture.url
-                print(f"PROFILE: {profile}")
 
         login(request, user)
 

@@ -1,7 +1,6 @@
 from django.db import models
 from quantumways.models import TimestampModel
 import uuid
-from decimal import Decimal, InvalidOperation
 
 class Record(TimestampModel):
 

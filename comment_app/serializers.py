@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from quantumways.utils import is_field_empty, CustomCharField, CustomBooleanField, raise_validation
+from quantumways.utils import is_field_empty, CustomCharField, raise_validation
 from authentication_app.models import User
 from .models import Comment
 
@@ -23,7 +23,6 @@ class AddCommentSerializer(serializers.ModelSerializer):
         return value
 
     def create(self, validated_data):
-        print(validated_data)
         return Comment.objects.create(
             user=self.context["request"].user,
             content_type=self.context["content_type"],

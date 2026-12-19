@@ -192,9 +192,6 @@ class ImportXlsxInPettyCashSerializer(serializers.Serializer):
     excel_file = serializers.FileField()
 
     @staticmethod
-    def str_to_bool(val):
-        return str(val).strip().upper() == "TRUE"
-
     def validate(self, attrs):
         file = attrs.get("excel_file")
         if not file.name.endswith('.xlsx'):
@@ -503,7 +500,6 @@ class UpdatePettyCashSerializer(serializers.ModelSerializer):
         # Update existing delivery items
         for item_data in items_data:
             item_id = str(item_data.get("petty_item_id"))
-            print("Item ID from payload:", item_id)
 
             if item_id and item_id in existing_items:
                 item_instance = existing_items[item_id]

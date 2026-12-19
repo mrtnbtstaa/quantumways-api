@@ -1,7 +1,6 @@
 from django.db import models
 from quantumways.models import TimestampModel
 import uuid
-from django.db.models import Max
 
 class Supplier(TimestampModel):
     id = models.UUIDField(primary_key=True, unique=True, default=uuid.uuid4, editable=False)

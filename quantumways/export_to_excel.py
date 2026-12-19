@@ -21,7 +21,7 @@ def export_to_excel(headers, file_name, queryset, formatters=None, title=None):
         HttpResponse: A downloadable Excel file response.
     """
 
-    filename = f"{file_name}{datetime.today()}.xlsx"
+    filename = f"{file_name}_{datetime.today():%Y%m%d_%H%M%S}.xlsx"
 
     response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     response['Content-Disposition'] = f'attachment; filename="{filename}"'

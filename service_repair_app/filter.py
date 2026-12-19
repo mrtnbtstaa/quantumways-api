@@ -5,10 +5,9 @@ from .models import ServiceRepair
 class ServiceRepairFilter(django_filters.FilterSet):
 
     equipment = django_filters.CharFilter(field_name='tools_equipment', lookup_expr='icontains')
-    date_created = CustomDateCreatedFilter()
-    last_active = CustomDateCreatedFilter()
+    date_created = CustomDateCreatedFilter(field_name='created_at')
 
     class Meta:
         model = ServiceRepair
-        fields = ['equipment', 'date_created', 'last_active']
+        fields = ['equipment', 'date_created']
 

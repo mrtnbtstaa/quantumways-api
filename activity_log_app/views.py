@@ -23,9 +23,9 @@ class ActivityLogView(
 
     def base_get_queryset(self):
         return ActivityLog.objects
-    
+
     def get_queryset(self):
-        
+
         base_qs = self.base_get_queryset()
 
         if self.request.method == "GET":
@@ -45,77 +45,57 @@ class ActivityLogView(
 
         if self.request.method == "DELETE":
             return base_qs.filter(id=self.kwargs.get(self.lookup_url_kwarg))
-        
+
         return base_qs
-            
+
     def get(self, request, *args, **kwargs):
 
-        try:
-            
-            search = request.query_params.get('search')
 
-            if search is None:
+        search = request.query_params.get('search')
 
-                serializer = self.list(self.get_queryset())
+        if search is None:
 
-                return response_message_utils(
-                    message="List of activity logs",
-                    data=serializer.data,
-                    status_code=status.HTTP_200_OK
-                )
-            
-            else:
-
-                if not self.get_queryset().exists():
-                    return response_message_utils(
-                        message="No activity logs found",
-                        status_code=status.HTTP_404_NOT_FOUND
-                    )
-                
-                serializer = self.list(self.get_queryset())
-
-                return response_message_utils(
-                    message="Found activity logs",
-                    data=serializer.data,
-                    status_code=status.HTTP_200_OK
-                )
-            
-
-    
-        except Exception as e:
-            return response_message_utils(
-                message="Something went wrong while processing your request",
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-        
-    def delete(self, request, *args, **kwargs):
-
-        try:
-
-            delete_activity_log = self.get_queryset()
-
-            if not delete_activity_log.exists():
-                return response_message_utils(
-                    message="No id found from activity logs",
-                    status_code=status.HTTP_404_NOT_FOUND
-                )
-            
-            self.perform_destroy(delete_activity_log.first())
+            serializer = self.list(self.get_queryset())
 
             return response_message_utils(
-                message="Successfully delete",
+                message="List of activity logs",
+                data=serializer.data,
                 status_code=status.HTTP_200_OK
             )
 
-        except Exception as e:
+        else:
+
+            if not self.get_queryset().exists():
+                return response_message_utils(
+                    message="No activity logs found",
+                    status_code=status.HTTP_404_NOT_FOUND
+                )
+
+            serializer = self.list(self.get_queryset())
+
             return response_message_utils(
-                message="Something went wrong while processing your request",
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
+                message="Found activity logs",
+                data=serializer.data,
+                status_code=status.HTTP_200_OK
             )
 
-    
 
 
 
+    def delete(self, request, *args, **kwargs):
 
-    
+
+        delete_activity_log = self.get_queryset()
+
+        if not delete_activity_log.exists():
+            return response_message_utils(
+                message="No id found from activity logs",
+                status_code=status.HTTP_404_NOT_FOUND
+            )
+
+        self.perform_destroy(delete_activity_log.first())
+
+        return response_message_utils(
+            message="Successfully delete",
+            status_code=status.HTTP_200_OK
+        )

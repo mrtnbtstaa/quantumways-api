@@ -1,7 +1,6 @@
 from django.db import models
 from quantumways.models import TimestampModel
 import uuid
-from django.db.models import Max
 from cloudinary_storage.storage import MediaCloudinaryStorage
 
 class DeliveryRecord(TimestampModel):

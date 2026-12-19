@@ -7,7 +7,6 @@ import uuid
 from django.http import Http404
 from django.db.models import Q
 from quantumways.create_activity_log import create_activity_log
-from quantumways.permissions import HasFeatureAccess
 from .pagination.main_pagination import CustomPageNumberPagination
 
 class BaseFeatureView(
@@ -95,6 +94,12 @@ class BaseFeatureView(
 
         base_qs = self.base_get_queryset()
 
+        if self.select_related_model:
+            base_qs = base_qs.select_related(*self.select_related_model)
+
+        if self.prefetch_related_model:
+            base_qs = base_qs.prefetch_related(self.prefetch_related_model)
+
         # Delete requests
         if self.request.method == "DELETE":
 
@@ -121,7 +126,6 @@ class BaseFeatureView(
 
             if self.item_to_search and search:
                 filter_kwargs = {self.item_to_search: search}
-                print(f"FOUND: {base_qs.order_by('created_at').filter(**filter_kwargs)}")
                 return base_qs.order_by('created_at').filter(**filter_kwargs)
 
             if lookup is None:
@@ -147,7 +151,7 @@ class BaseFeatureView(
         lookup = self.kwargs.get(self.lookup_url_kwarg)
 
         if not lookup:
-            return 
+            raise Http404("Missing lookup.")
 
         try:
             uuid_val = uuid.UUID(lookup)
@@ -166,7 +170,7 @@ class BaseFeatureView(
         if self.request.method == "PATCH":
             return self.update_serializer_class
         if self.request.method == "GET":
-            if self.kwargs.get('slug') is None:
+            if self.kwargs.get(self.lookup_url_kwarg) is None:
                 if self.request.query_params.get('search') is None:
                     return self.list_serializer_class
                 else:
@@ -201,22 +205,22 @@ class BaseFeatureView(
                 status_code=status.HTTP_400_BAD_REQUEST
             )
 
-        except Exception as e:
+        except Exception:
             return response_message_utils(
-                message=f"Something went wrong while processing your request {e}",
+                message="Something went wrong while processing your request",
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
     def get(self, request, *args, **kwargs):
         try:
             
-            if kwargs.get('slug') is None:
+            if kwargs.get(self.lookup_url_kwarg) is None:
 
                 queryset = self.get_queryset()
 
                 if request.query_params.get('search') and self.item_to_search:
 
-                    if not self.get_queryset().exists():
+                    if not queryset.exists():
                         return response_message_utils(
                             message=self.not_found_search,
                             status_code=status.HTTP_404_NOT_FOUND
@@ -236,8 +240,7 @@ class BaseFeatureView(
                         status_code=status.HTTP_200_OK
                     )
                 else:
-                    # Fall back to list if query param search is None
-                    serializer = self.list(queryset)
+                    serializer = self.list(request)
                     return response_message_utils(
                         message=self.success_list_message,
                         data=serializer.data,
@@ -246,13 +249,7 @@ class BaseFeatureView(
                 
             else:
 
-                if not self.get_queryset().first():
-                    return response_message_utils(
-                        message=self.not_found_message,
-                        status_code=status.HTTP_404_NOT_FOUND
-                    )
-                
-                serializer = self.retrieve(self.get_queryset().first())
+                serializer = self.get_serializer(self.get_object())
 
                 return response_message_utils(
                     message=self.success_detail_message,
@@ -260,9 +257,14 @@ class BaseFeatureView(
                     status_code=status.HTTP_200_OK
                 )
 
-        except Exception as e:
+        except Http404:
             return response_message_utils(
-                message=f"Something went wrong while processing your request {e}",
+                message=self.not_found_message,
+                status_code=status.HTTP_404_NOT_FOUND
+            )
+        except Exception:
+            return response_message_utils(
+                message="Something went wrong while processing your request",
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
@@ -298,9 +300,9 @@ class BaseFeatureView(
                 message=self.not_found_message,
                 status_code=status.HTTP_404_NOT_FOUND
             )
-        except Exception as e:
+        except Exception:
             return response_message_utils(
-                message=f"Something went wrong while processing your request {e}",
+                message="Something went wrong while processing your request",
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
@@ -336,9 +338,9 @@ class BaseFeatureView(
                 message=self.not_found_message,
                 status_code=status.HTTP_404_NOT_FOUND
             )
-        except Exception as e:
+        except Exception:
             return response_message_utils(
-                message=f"Something went wrong while processing your request {e}",
+                message="Something went wrong while processing your request",
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
@@ -352,7 +354,7 @@ class BaseFeatureView(
 
                 if not isinstance(ids_or_no, list) or len(ids_or_no) < 1:
                     return response_message_utils(
-                        errors="ids_or_no` must be a non-empty list.",
+                        message="ids_or_no` must be a non-empty list.",
                         status_code=status.HTTP_400_BAD_REQUEST
                     )
                 
@@ -378,14 +380,14 @@ class BaseFeatureView(
                 
                 if self.unique_control_no:
                     u_no = [getattr(obj, self.unique_control_no) for obj in purchase_to_delete if hasattr(obj, self.unique_control_no)]
-
+                    u_no_text = ", ".join(u_no)
 
                     create_activity_log(
                         request=request,
                         activity_type=self.delete_activity_type_message,
                         content_object=purchase_to_delete.first(),
-                        unique_no=", ".join(u_no),
-                        changes=f"{self.delete_activity_changes_message} #{", ".join(u_no)}"
+                        unique_no=u_no_text,
+                        changes=f"{self.delete_activity_changes_message} #{u_no_text}"
                     )
 
                 purchase_to_delete.delete()
@@ -429,8 +431,18 @@ class BaseFeatureView(
                     status_code=status.HTTP_200_OK
                 )
 
-        except Exception as e:
             return response_message_utils(
-                message=f"Something went wrong while processing your request {e}",
+                message=self.not_found_message,
+                status_code=status.HTTP_404_NOT_FOUND
+            )
+
+        except Http404:
+            return response_message_utils(
+                message=self.not_found_message,
+                status_code=status.HTTP_404_NOT_FOUND
+            )
+        except Exception:
+            return response_message_utils(
+                message="Something went wrong while processing your request",
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
             )

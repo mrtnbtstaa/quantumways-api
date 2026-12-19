@@ -30,7 +30,7 @@ def _remove(path):
 
 class DatabaseExportDownloadView(APIView):
 
-    # permission_classes = [IsAuthenticated, IsAdmin]
+    permission_classes = [IsAuthenticated, IsAdmin]
 
     def get(self, request, *args, **kwargs):
         db = settings.DATABASES["default"]

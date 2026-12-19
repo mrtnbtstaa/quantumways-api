@@ -39,8 +39,8 @@ SECRET_KEY = os.environ.get('SECRET_KEY', "django-insecure-)#%+=!ee65wwfz(v1@dsz
 # DEBUG = os.environ.get("DEBUG", "").lower() == "true",
 DEBUG = os.environ.get("DEBUG", "").lower() == "true"
 
-# ALLOWED_HOSTS = ["*"]
-ALLOWED_HOSTS = ["quantumways-api-staging.onrender.com", ".onrender.com"]
+ALLOWED_HOSTS = ["*"]
+# ALLOWED_HOSTS = ["quantumways-api-staging.onrender.com", ".onrender.com"]
 
 CSRF_TRUSTED_ORIGINS = [
     'https://quantumways-api-staging.onrender.com'
@@ -89,7 +89,6 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
-    'corsheaders.middleware.CorsMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -130,20 +129,20 @@ WSGI_APPLICATION = 'quantumways.wsgi.application'
 # Retrieved 2026-11-04, License - CC BY-SA 3.0
 
 
-# DATABASES = {
-#     "default": {
-#         "ENGINE": "django.db.backends.sqlite3",
-#         "NAME": BASE_DIR / "db.sqlite3",
-#     }
-# }
-
 DATABASES = {
-    'default': dj_database_url.config(
-        default=os.environ.get('DATABASE_URL'),
-        conn_max_age=60,
-        ssl_require=True,
-    )
+    "default": {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": BASE_DIR / "db.sqlite3",
+    }
 }
+
+# DATABASES = {
+#     'default': dj_database_url.config(
+#         default=os.environ.get('DATABASE_URL'),
+#         conn_max_age=60,
+#         ssl_require=True,
+#     )
+# }
 
 # DATABASES = {
 #     'default': dj_database_url.config(

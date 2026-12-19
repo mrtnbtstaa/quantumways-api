@@ -1,40 +1,53 @@
-from rest_framework.views import exception_handler
-from rest_framework.exceptions import Throttled, PermissionDenied
-from rest_framework import status
-from quantumways.utils import response_message_utils
-from rest_framework.exceptions import ParseError
-#custom exception handler
-def custom_exception_handler(exc, context):
+import logging
 
-    if isinstance(exc, Throttled):
-        return response_message_utils(
-            message="You are sending too many requests. Please try again later.",
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS
-        )
-    
+from rest_framework import status
+from rest_framework.exceptions import ParseError, Throttled
+from rest_framework.views import exception_handler
+
+from quantumways.utils import extract_first_error_message, response_message_utils
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_ERROR_MESSAGE = "Something went wrong while processing your request"
+
+
+def custom_exception_handler(exc, context):
     if isinstance(exc, ParseError):
         return response_message_utils(
             message="Invalid JSON format in request body",
             status_code=status.HTTP_400_BAD_REQUEST
         )
-    
+
     response = exception_handler(exc, context)
 
-    if response and isinstance(response.data, dict):
-        data = response.data
-        # Prioritize non_field_errors if present
-        if "non_field_errors" in data and isinstance(data["non_field_errors"], list):
-            response.data = {"message": data["non_field_errors"][0]} #flatten the error
-        else:
-            for key, value in data.items():
-                if isinstance(value, list) and len(value) == 1:
-                    response.data = {"message": value[0]} #flatten the error
-                    break
+    if isinstance(exc, Throttled) and response is not None:
+        # Keep DRF's Retry-After header.
+        response.data = {"message": "You are sending too many requests. Please try again later."}
         return response
-    
-    # If nothing matched treat the error as 500 server error
-    return response_message_utils(
-        message=f"Something went wrong while processing your request: {exc}",
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
-    )
 
+    view = context.get("view")
+
+    if response is None:
+        logger.exception(
+            "Unhandled exception in %s",
+            view.__class__.__name__ if view is not None else "unknown view",
+        )
+        return response_message_utils(
+            message=getattr(view, "error_message", DEFAULT_ERROR_MESSAGE),
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
+
+    if response.status_code == status.HTTP_404_NOT_FOUND and view is not None:
+        message = getattr(view, "not_found_message", None) or extract_first_error_message(response.data)
+        if message:
+            return response_message_utils(
+                message=message,
+                status_code=status.HTTP_404_NOT_FOUND
+            )
+
+    if response.status_code == status.HTTP_400_BAD_REQUEST:
+        message = extract_first_error_message(response.data)
+        if message:
+            response.data = {"message": message}
+
+    return response

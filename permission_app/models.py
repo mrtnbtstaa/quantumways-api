@@ -1,6 +1,5 @@
 from django.db import models
 from authentication_app.models import User
-from quantumways.models import TimestampModel
 import uuid
 
 # Global features like "Petty Cash", "Purchase Request"

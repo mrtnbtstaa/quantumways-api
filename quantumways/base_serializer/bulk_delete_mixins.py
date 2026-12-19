@@ -1,4 +1,5 @@
 from quantumways.utils import response_message_utils
+from django.http import Http404
 from rest_framework import status
 from rest_framework.decorators import action
 
@@ -9,19 +10,31 @@ class BulkDeleteMixin:
     """
     def destroy(self, request, *args, **kwargs):
 
-        # If pk is provided -> normal delete
+        # If a detail lookup is provided -> normal delete
         lookup_field = getattr(self, 'lookup_field', 'pk')
+        lookup_url_kwarg = getattr(self, 'lookup_url_kwarg', None) or lookup_field
+        lookup_value = kwargs.get(lookup_url_kwarg)
 
-        if lookup_field not in kwargs:
+        if lookup_value is None:
             return response_message_utils(
                 message="Missing id for delete",
                 status_code=status.HTTP_400_BAD_REQUEST
             )
 
-        instance = self.model.objects.filter(id=kwargs.get(lookup_field)).first()
-        
+        instance = self.model.objects.filter(
+            **{lookup_field: lookup_value}
+        ).first()
+
+        if not instance:
+            raise Http404
+
         if hasattr(self, 'log_activity'):
-            self.log_activity(self.request, instance) # Invoke the activity log
+            self.log_activity(
+                self.request,
+                instance,
+                self.delete_activity_type_message,
+                self.delete_activity_changes_message
+            )
 
         self.perform_destroy(instance)
 
@@ -55,7 +68,12 @@ class BulkDeleteMixin:
 
         for instance in qs:
             if hasattr(self, "log_activity"):
-                self.log_activity(request, instance)
+                self.log_activity(
+                    request,
+                    instance,
+                    self.delete_activity_type_message,
+                    self.delete_activity_changes_message
+                )
 
         qs.delete()
 

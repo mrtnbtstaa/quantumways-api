@@ -1,5 +1,4 @@
-from typing import Type, Any
-from django.db import models
+from typing import Any
 from django.contrib.contenttypes.models import ContentType
 from activity_log_app.models import ActivityLog
 

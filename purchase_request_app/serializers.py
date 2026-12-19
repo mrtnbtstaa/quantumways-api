@@ -7,7 +7,6 @@ from quantumways.services.services import create_bulk_items
 from collections import defaultdict
 from datetime import datetime
 from io import BytesIO
-from master_list_app.models import Product
 from openpyxl import load_workbook
 
 class AddPurchaseItemsInTopManagementSerializer(serializers.ModelSerializer):

@@ -9,7 +9,6 @@ from django.db import transaction
 from quantumways.services.services import create_bulk_items
 from master_list_app.models import Equipment
 import ast
-from django.db.models import OuterRef, Subquery
 
 class StrictCharField(serializers.CharField):
 
@@ -739,9 +738,6 @@ class ImportxlsxInServiceRepairSerializer(serializers.Serializer):
     excel_file = serializers.FileField()
 
     @staticmethod
-    def str_to_bool(val):
-        return str(val).strip().upper() == "TRUE"
-
     def validate(self, attrs):
         file = attrs.get("excel_file")
         if not file.name.endswith('.xlsx'):

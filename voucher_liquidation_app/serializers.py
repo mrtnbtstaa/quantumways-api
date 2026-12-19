@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from .models import VoucherExpense, VoucherLiquidation
-from quantumways.utils import is_field_empty, raise_validation, CustomCharField, CustomIntegerField, CustomDecimalField
+from quantumways.utils import is_field_empty, raise_validation, CustomCharField, CustomDecimalField, str_to_bool
 from quantumways.services.services import create_bulk_items
 from collections import defaultdict
 from django.db import transaction
@@ -226,9 +226,6 @@ class ImportXlsxInVoucherLiquidationSerializer(serializers.Serializer):
     excel_file = serializers.FileField()
 
     @staticmethod
-    def str_to_bool(val):
-        return str(val).strip().upper() == "TRUE"
-
     def validate(self, attrs):
         file = attrs.get("excel_file")
         if not file.name.endswith('.xlsx'):
@@ -278,8 +275,8 @@ class ImportXlsxInVoucherLiquidationSerializer(serializers.Serializer):
                         "prepared_by": first["Prepared By/Date"],
                         "reviewed_and_received_by": first["Reviewed and Received By/Date"],
                         "net_settlement": first["Net Settlement"],
-                        "excess_cash_advance": ImportXlsxInVoucherLiquidationSerializer.str_to_bool(first["Excess Cash Advance"]),
-                        "excess_actual_expense": ImportXlsxInVoucherLiquidationSerializer.str_to_bool(first["Excess Actual Expense"]),
+                        "excess_cash_advance": str_to_bool(first["Excess Cash Advance"]),
+                        "excess_actual_expense": str_to_bool(first["Excess Actual Expense"]),
                         "excess_actual_expense_amount": first["Excess Actual Expense Amount"],
                         "remarks": first["Remarks"]
                     }
