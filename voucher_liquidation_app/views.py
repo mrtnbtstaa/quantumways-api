@@ -43,7 +43,7 @@ class VoucherLiquidationView(BaseFeatureView):
     created_activity_changes_message = "Created Voucher Liquidation"
 
     update_activity_type_message = "Record Updated"
-    update_activity_changes_message = "Created Voucher Liquidation"
+    update_activity_changes_message = "Updated Voucher Liquidation"
 
     delete_activity_type_message = "Record Deleted"
     delete_activity_changes_message = "Deleted Voucher Liquidation"
@@ -59,9 +59,7 @@ class VoucherLiquidationImportView(BaseImportView):
 
     serializer_class = ImportXlsxInVoucherLiquidationSerializer
 
-    queryset = VoucherLiquidation.objects.select_related(
-        'expenses'
-    ).all()
+    queryset = VoucherLiquidation.objects.all()
 
 
 class VoucherLiquidationExportView(BaseExportView):
@@ -88,9 +86,6 @@ class VoucherLiquidationExportView(BaseExportView):
     def get_queryset(self, valid_uuids, valid_slugs):
         return (
             VoucherLiquidation.objects
-            .select_related(
-                'expenses'
-            )
             .annotate(
                 new_excess_cash_advance=Case(
                     When(excess_cash_advance=True, then=Value('Yes')),

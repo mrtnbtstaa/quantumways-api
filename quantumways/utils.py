@@ -1,6 +1,7 @@
 from rest_framework.response import Response
 from typing import Optional, Dict, Any
 from rest_framework import serializers
+from collections import Counter
 import re
 import random
 import requests
@@ -446,3 +447,122 @@ def split_ids_and_slugs(ids_or_no):
 def to_snake_case(name):
     # Inserts underscore before each capital letter (except the first one)
     return re.sub(r'(?<!^)(?=[A-Z])', '_', name).lower()
+
+
+def next_sequential_number(model, field_name, strip_prefix=""):
+    """
+    Return the next sequential number (int) for `model.field_name`.
+
+    Scans the existing values once and returns max(numeric values) + 1.
+    Non-numeric values are ignored; when `strip_prefix` is given, only
+    values starting with that prefix are considered (e.g. "F-" for
+    "F-001" style control numbers).
+    """
+    values = model.objects.exclude(**{f"{field_name}__isnull": True}).values_list(field_name, flat=True)
+
+    numeric_values = []
+
+    for value in values:
+        text = str(value)
+
+        if strip_prefix:
+            if not text.startswith(strip_prefix):
+                continue
+            text = text[len(strip_prefix):]
+
+        if not text.isdigit():
+            continue
+
+        numeric_values.append(int(text))
+
+    return max(numeric_values, default=0) + 1
+
+
+def validate_positive(value, label, message=None):
+    """
+    Shared validator for numeric fields: rejects values below zero.
+    Use inside serializer `validate_<field>` methods or `validate()` blocks.
+    Pass `message` to override the default error text.
+    """
+    if value is None:
+        return value
+
+    if value < 0:
+        raise_validation(message or f"{label} must be a positive value")
+
+    return value
+
+
+def make_show_once(queryset, fields):
+    """
+    Build a callable that displays a field value only on its first
+    occurrence across `queryset` (single-occurrence values always show).
+
+    Used by grouped equipment listings/exports to avoid repeating the
+    same equipment attributes on every row.
+    """
+    field_counters = {f: Counter() for f in fields}
+
+    for obj in queryset:
+        for f in fields:
+            value = getattr(obj, f, None)
+
+            if value:
+                field_counters[f][value] += 1
+
+    # Track which values have been displayed
+    displayed_fields = {f: set() for f in fields}
+
+    def display(field_name, value):
+        if not value:
+            return None
+        counts = field_counters[field_name]
+        displayed = displayed_fields[field_name]
+
+        if counts[value] == 1:  # only appears once in all queryset
+            return value
+        if value not in displayed:
+            displayed.add(value)
+            return value
+        return None  # duplicate after first display
+
+    return display
+
+
+class RequiredDateField(serializers.DateField):
+    """
+    DateField that rejects blank/null/whitespace values with a clear
+    message, replacing per-serializer `to_internal_value` overrides.
+    """
+
+    def __init__(self, blank_message=None, required_message=None, **kwargs):
+        self.custom_blank_message = blank_message
+        self.custom_required_message = required_message
+        super().__init__(**kwargs)
+
+    def to_internal_value(self, value):
+        if value in (None, "") or (isinstance(value, str) and value.strip() == ""):
+            raise ValidationError(
+                self.custom_blank_message or self.custom_required_message or "This field cannot be blank"
+            )
+
+        return super().to_internal_value(value)
+
+
+class RequiredDateTimeField(serializers.DateTimeField):
+    """
+    DateTimeField counterpart of RequiredDateField.
+    """
+
+    def __init__(self, blank_message=None, required_message=None, **kwargs):
+        self.custom_blank_message = blank_message
+        self.custom_required_message = required_message
+        super().__init__(**kwargs)
+
+    def to_internal_value(self, value):
+        if value in (None, "") or (isinstance(value, str) and value.strip() == ""):
+            raise ValidationError(
+                self.custom_blank_message or self.custom_required_message or "This field cannot be blank"
+            )
+
+        return super().to_internal_value(value)

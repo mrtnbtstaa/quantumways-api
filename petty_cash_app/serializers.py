@@ -1,12 +1,9 @@
 from rest_framework import serializers
 from .models import PettyCash, PettyItem
-from quantumways.utils import is_field_empty, raise_validation, CustomCharField
-from quantumways.services.services import create_bulk_items
-from collections import defaultdict
+from quantumways.utils import is_field_empty, raise_validation, CustomCharField, validate_positive, RequiredDateField
+from quantumways.services.services import create_bulk_items, update_parent_and_children, refresh_total
+from quantumways.import_excel import BaseExcelImportSerializer
 from django.db import transaction
-from openpyxl import load_workbook
-from io import BytesIO
-from django.db.models import Sum
 from datetime import datetime
 from master_list_app.models import Product
 
@@ -58,9 +55,8 @@ class AddPettyItemsInTopManagementSerializer(serializers.ModelSerializer):
         unit_cost = attrs["unit_cost"]
         amount = attrs["amount"]
 
-        if no_of_items < 0:
-            raise_validation("No of items must be positive value")
-            
+        validate_positive(no_of_items, "No of items", message="No of items must be positive value")
+
         if is_field_empty(attrs["unit"]):
             raise_validation("Unit cannot be blank")
 
@@ -70,11 +66,9 @@ class AddPettyItemsInTopManagementSerializer(serializers.ModelSerializer):
         if not Product.objects.filter(item__icontains=attrs["services_purchased"]).exists():
             raise_validation("No services purchased found")
 
-        if unit_cost < 0:
-            raise_validation("Unit cost must be positive value")
+        validate_positive(unit_cost, "Unit cost", message="Unit cost must be positive value")
 
-        if amount < 0:
-            raise_validation("Amount must be positive value")
+        validate_positive(amount, "Amount", message="Amount must be positive value")
 
 
         return attrs
@@ -99,7 +93,8 @@ class AddPettyCashInTopManagementSerializer(serializers.ModelSerializer):
             "invalid": "Invalid pc given value"
         }
     )
-    date = serializers.DateField(
+    date = RequiredDateField(
+        blank_message="Date cannot be blank",
         format='%m/%d/%Y',
         input_formats=['%m/%d/%Y'],
         error_messages={
@@ -131,11 +126,6 @@ class AddPettyCashInTopManagementSerializer(serializers.ModelSerializer):
         model = PettyCash
         fields = ['control_no', 'document_revisions', 'pc_given', 'date', 'requested_and_received_by', 'location', 'released_by', 'remarks', 'items']
 
-    def to_internal_value(self, data):
-        if data["date"] in (None, "") or data["date"].strip() == "":
-            raise_validation("Date cannot be blank")
-        return super().to_internal_value(data)
-
     def validate(self, attrs):
 
         if PettyCash.objects.filter(control_no=attrs["control_no"]).exists():
@@ -144,8 +134,7 @@ class AddPettyCashInTopManagementSerializer(serializers.ModelSerializer):
         if is_field_empty(attrs["document_revisions"]):
             raise_validation("Document revisions cannot be blank")
 
-        if attrs["pc_given"] < 0:
-            raise_validation("Pc given must be positive value")
+        validate_positive(attrs["pc_given"], "Pc given", message="Pc given must be positive value")
 
         if is_field_empty(attrs["requested_and_received_by"]):
             raise_validation("Requested and received by cannot be blank")
@@ -178,116 +167,64 @@ class AddPettyCashInTopManagementSerializer(serializers.ModelSerializer):
                     foreign_key_name='petty_cash'
                 )
 
-                total = petty_cash.items.aggregate(total=Sum('amount'))['total'] or 0
-                petty_cash.total = total
-                petty_cash.save(update_fields=['total'])
+                refresh_total(petty_cash, 'items')
 
                 return petty_cash
 
             except Exception as e:
                 raise_validation(f"Something went wrong when creating the data {e}")
 
-class ImportXlsxInPettyCashSerializer(serializers.Serializer):
+class ImportXlsxInPettyCashSerializer(BaseExcelImportSerializer):
 
-    excel_file = serializers.FileField()
+    group_key_column = 'Control No'
+    group_key_label = "control_no"
 
-    @staticmethod
-    def validate(self, attrs):
-        file = attrs.get("excel_file")
-        if not file.name.endswith('.xlsx'):
-            raise serializers.ValidationError("Only Excel files are allowed.")
-        return attrs
-    
+    def import_row_group(self, pc_control_no, rows):
 
-    def create(self, validated_data):
+        first = rows[0]
 
-        excel_file = validated_data["excel_file"]
-        wb = load_workbook(filename=BytesIO(excel_file.read()), data_only=True)
-        sheet = wb.active
+        control_no = (
+            f"0000{str(first["Control No"])}"
+            if not str(first["Control No"]).startswith("0")
+            else str(first["Control No"])
+        )
 
-        grouped_data = defaultdict(list)
-        failed_imports = []
-        created_petty_data = []
+        if PettyCash.objects.filter(control_no=control_no).exists():
+            return None
 
-        headers = [cell.value for cell in sheet[1]]
+        pc_data = {
+            "control_no": control_no,
+            "document_revisions": first["Document Revisions"],
+            "date": datetime.strptime(first["Date"], '%m/%d/%Y').date(),
+            "pc_given": str(first["PC Given"]),
+            "requested_and_received_by": first["Requested and Received by"],
+            "location": first["Location"],
+            "released_by": first["Released by"],
+            "remarks": first["Remarks"],
+        }
 
-        # Group rows
-        for rows in sheet.iter_rows(min_row=2, values_only=True):
-            row_dict = dict(zip(headers, rows))
-            control_no = row_dict.get('Control No')
-            if control_no:
-                grouped_data[control_no].append(row_dict)
+        items_data = [
+            {
+                "no_of_items": row['No of Items'],
+                "unit": row['Unit'],
+                "services_purchased": row['Description of Items/Services Purchased'],
+                "unit_cost": row['Unit Cost'],
+                "amount": row['Amount']
+            }
+            for row in rows
+        ]
 
+        petty_cash = create_bulk_items(
+            main_model=PettyCash,
+            child_model=PettyItem,
+            main_data=pc_data,
+            children_data=items_data,
+            foreign_key_name='petty_cash'
+        )
 
-        # Process each group
-        for pc_control_no, rows in grouped_data.items():
-            try:
+        refresh_total(petty_cash, 'items')
 
-                first = rows[0]
-
-                control_no = (
-                    f"0000{str(first["Control No"])}"
-                    if not str(first["Control No"]).startswith("0")
-                    else str(first["Control No"])
-                )
-
-                if not PettyCash.objects.filter(control_no=control_no).exists():
-                    
-
-                    pc_data = {
-                        "control_no": control_no,
-                        "document_revisions": first["Document Revisions"],
-                        "date": datetime.strptime(first["Date"], '%m/%d/%Y').date(),
-                        "pc_given": str(first["PC Given"]),
-                        "requested_and_received_by": first["Requested and Received by"],
-                        "location": first["Location"],
-                        "released_by": first["Released by"],
-                        "remarks": first["Remarks"],
-                    }
-
-                    items_data = [
-                        {
-                            "no_of_items": row['No of Items'],
-                            "unit": row['Unit'],
-                            "services_purchased": row['Description of Items/Services Purchased'],
-                            "unit_cost": row['Unit Cost'],
-                            "amount": row['Amount']
-                        }
-                        for row in rows
-                    ]
-
-                    petty_cash = create_bulk_items(
-                        main_model=PettyCash,
-                        child_model=PettyItem,
-                        main_data=pc_data,
-                        children_data=items_data,
-                        foreign_key_name='petty_cash'
-                    )
-
-                    total = petty_cash.items.aggregate(total=Sum('amount'))['total'] or 0
-                    petty_cash.total = total
-                    petty_cash.save(update_fields=['total'])
-
-                    
-                    created_petty_data.append(petty_cash)
-                else:
-                    continue
-
-            except Exception as e:
-                failed_imports.append({
-                    "control_no": pc_control_no,
-                    "error": str(e)
-                })
-
-        if failed_imports:
-            raise serializers.ValidationError({
-                "message": "Some rows failed to import.",
-                "failures": failed_imports
-            })
-        
-        return created_petty_data
-
-
+        return petty_cash
 
 
 class ViewPettyCashSerializer(serializers.ModelSerializer):
@@ -383,9 +320,8 @@ class UpdatePettyItemsSerializer(serializers.ModelSerializer):
         if is_field_empty(attrs["petty_item_id"]):
             raise_validation("Petty Item ID is required for updating")
 
-        if no_of_items < 0:
-            raise_validation("No of items must be positive value")
-            
+        validate_positive(no_of_items, "No of items", message="No of items must be positive value")
+
         if is_field_empty(attrs["unit"]):
             raise_validation("Unit cannot be blank")
 
@@ -395,11 +331,9 @@ class UpdatePettyItemsSerializer(serializers.ModelSerializer):
         if not Product.objects.filter(item__icontains=attrs["services_purchased"]).exists():
             raise_validation("No services purchased found")
 
-        if unit_cost < 0:
-            raise_validation("Unit cost must be positive value")
+        validate_positive(unit_cost, "Unit cost", message="Unit cost must be positive value")
 
-        if amount < 0:
-            raise_validation("Amount must be positive value")
+        validate_positive(amount, "Amount", message="Amount must be positive value")
 
         return attrs
 
@@ -422,7 +356,8 @@ class UpdatePettyCashSerializer(serializers.ModelSerializer):
             "invalid": "Invalid pc given value"
         }
     )
-    date = serializers.DateField(
+    date = RequiredDateField(
+        blank_message="Date cannot be blank",
         format='%m/%d/%Y',
         input_formats=['%m/%d/%Y'],
         error_messages={
@@ -457,19 +392,12 @@ class UpdatePettyCashSerializer(serializers.ModelSerializer):
         ]
 
     
-    def to_internal_value(self, data):
-
-        if data["date"] in (None, "") or data["date"].strip() == "":
-            raise_validation("Date cannot be blank")
-        return super().to_internal_value(data)
-
     def validate(self, attrs):
 
         if is_field_empty(attrs["document_revisions"]):
             raise_validation("Document revisions cannot be blank")
 
-        if attrs["pc_given"] < 0:
-            raise_validation("Pc given must be positive value")
+        validate_positive(attrs["pc_given"], "Pc given", message="Pc given must be positive value")
 
         if is_field_empty(attrs["requested_and_received_by"]):
             raise_validation("Requested and received by cannot be blank")
@@ -485,32 +413,19 @@ class UpdatePettyCashSerializer(serializers.ModelSerializer):
 
         return attrs
     
-    def update(self, instance, validated_data): 
+    def update(self, instance, validated_data):
 
         # Extract the nested data items
         items_data = validated_data.pop('items')
 
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
-        instance.save()
+        update_parent_and_children(
+            instance,
+            parent_fields=validated_data,
+            children_data=items_data,
+            children_attr='items',
+            child_lookup_key='petty_item_id',
+        )
 
-
-        # Convert keys to string for comparison
-        existing_items = {str(item.id): item for item in instance.items.all()}
-        # Update existing delivery items
-        for item_data in items_data:
-            item_id = str(item_data.get("petty_item_id"))
-
-            if item_id and item_id in existing_items:
-                item_instance = existing_items[item_id]
-
-                for attr, value in item_data.items():
-                    setattr(item_instance, attr, value)
-
-                item_instance.save()
-
-        total = instance.items.aggregate(total=Sum('amount'))['total'] or 0
-        instance.total = total
-        instance.save(update_fields=['total'])
+        refresh_total(instance, 'items')
 
         return instance

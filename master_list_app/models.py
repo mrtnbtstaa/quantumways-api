@@ -1,5 +1,6 @@
 from django.db import models
 from quantumways.models import TimestampModel
+from quantumways.utils import next_sequential_number
 import uuid
 
 class Supplier(TimestampModel):
@@ -9,23 +10,14 @@ class Supplier(TimestampModel):
 
     def __str__(self):
         return self.item
-    
+
     def save(self, *args, **kwargs):
 
-        if self.no in(None, ""):
-            nos = Supplier.objects.exclude(no__isnull=True).values_list('no', flat=True)
-
-            list_no = []
-
-            for no in nos:
-                list_no.append(no)
-
-            next_no = max(list_no, default=0) + 1
-
-            self.no = int(next_no)
+        if self.no in (None, ""):
+            self.no = next_sequential_number(Supplier, 'no')
 
         return super().save(*args, **kwargs)
-    
+
 class Product(TimestampModel):
     id = models.UUIDField(primary_key=True, unique=True, default=uuid.uuid4, editable=False)
     no = models.IntegerField(blank=True, null=True, unique=True)
@@ -35,20 +27,11 @@ class Product(TimestampModel):
 
     def __str__(self):
         return self.item
-    
+
     def save(self, *args, **kwargs):
 
-        if self.no in(None, ""):
-            nos = Product.objects.exclude(no__isnull=True).values_list('no', flat=True)
-
-            list_no = []
-
-            for no in nos:
-                list_no.append(no)
-
-            next_no = max(list_no, default=0) + 1
-
-            self.no = next_no
+        if self.no in (None, ""):
+            self.no = next_sequential_number(Product, 'no')
 
         return super().save(*args, **kwargs)
 
@@ -103,9 +86,20 @@ class Equipment(TimestampModel):
     is_created_equipment = models.BooleanField(null=True, blank=True)
     sr_no = models.CharField(null=True, blank=True)
 
+    class Meta:
+        indexes = [
+            models.Index(fields=["equipment_no"]),
+            models.Index(fields=["equipment", "equipment_no"]),
+            models.Index(fields=["status"]),
+            models.Index(fields=["is_created_equipment"]),
+            models.Index(fields=["next_pm"]),
+            models.Index(fields=["next_registration"]),
+            models.Index(fields=["sr_no"]),
+            models.Index(fields=["created_at"]),
+        ]
+
     def __str__(self):
         return self.equipment
-    
 class EquipmentSnapshot(TimestampModel):
 
     id = models.UUIDField(primary_key=True, unique=True, default=uuid.uuid4, editable=False)
@@ -120,6 +114,12 @@ class EquipmentSnapshot(TimestampModel):
     equipment_no = models.CharField(null=True, blank=True)
     is_created_equipment = models.BooleanField(null=True, blank=True)
     snapshot_date = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["equipment"]),
+            models.Index(fields=["created_at"]),
+        ]
 
     def __str__(self):
         return self.equipment

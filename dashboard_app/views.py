@@ -243,7 +243,7 @@ class PurchaseRequestView(
 
     def get_lookup(self):
 
-        base_qs = self.base_queryset()
+        base_qs = self.base_queryset().prefetch_related('purchase_items')
 
         lookup = self.kwargs.get(self.lookup_url_kwarg)
         try:
@@ -330,7 +330,11 @@ class ActivityLogView(
 
         now = timezone.now()
         past_24_hrs = now - timedelta(hours=24)
-        return ActivityLog.objects.select_related('users').filter(created_at__gte=past_24_hrs)
+        return (
+            ActivityLog.objects
+            .select_related('users', 'users__user_profile')
+            .filter(created_at__gte=past_24_hrs)
+        )
 
     def get(self, request, *args, **kwargs):
 
@@ -407,25 +411,28 @@ class UpcomingMaintenanceView(
         return Equipment.objects.all()
 
     def get_queryset(self):
-        base_qs = self.base_queryset()
         today = datetime.today().date()
         next_month = today + timedelta(days=31)
 
+        equipments = self.base_queryset().filter(
+            next_pm__range=(today, next_month)
+        ).order_by('next_pm')
+
         data = []
 
-        for equipment in base_qs:
-
-            next_pm = equipment.next_pm
-
-            if today <= next_pm <= next_month:
-                data.append({
-                    "equipment_no": equipment.equipment_no,
-                    "equipment_name": equipment.equipment_type,
-                    "model_name": equipment.model_name,
-                    "last_conduct_of_pm": datetime.strptime(equipment.last_conduct_of_pm, '%m-%d-%Y').date(),
-                    "next_pm": equipment.next_pm.strftime('%d-%b-%Y'),
-                    "remarks": equipment.remarks
-                })
+        for equipment in equipments:
+            data.append({
+                "equipment_no": equipment.equipment_no,
+                "equipment_name": equipment.equipment_name,
+                "model_name": equipment.model_name,
+                "last_conduct_of_pm": (
+                    equipment.last_conduct_of_pm.strftime('%m-%d-%Y')
+                    if equipment.last_conduct_of_pm
+                    else None
+                ),
+                "next_pm": equipment.next_pm.strftime('%d-%b-%Y'),
+                "remarks": equipment.remarks
+            })
 
         return data
 

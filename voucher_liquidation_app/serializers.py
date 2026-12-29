@@ -1,18 +1,16 @@
 from rest_framework import serializers
 from .models import VoucherExpense, VoucherLiquidation
-from quantumways.utils import is_field_empty, raise_validation, CustomCharField, CustomDecimalField, str_to_bool
-from quantumways.services.services import create_bulk_items
-from collections import defaultdict
+from quantumways.utils import is_field_empty, raise_validation, CustomCharField, CustomDecimalField, str_to_bool, validate_positive, RequiredDateField
+from quantumways.services.services import create_bulk_items, update_parent_and_children, refresh_total
+from quantumways.import_excel import BaseExcelImportSerializer
 from django.db import transaction
-from io import BytesIO
-from openpyxl import load_workbook
 from decimal import Decimal
 from datetime import datetime
-from django.db.models import Sum
 
 class AddVoucherExpenseSerializer(serializers.ModelSerializer):
 
-    date = serializers.DateField(
+    date = RequiredDateField(
+        blank_message="Date cannot be blank",
         error_messages={
             "invalid": "Date must use this format: YYYY-MM-DD"
         }
@@ -35,13 +33,6 @@ class AddVoucherExpenseSerializer(serializers.ModelSerializer):
         model = VoucherExpense
         fields = ['date', 'particulars', 'amount']
 
-    def to_internal_value(self, data):
-
-        if data["date"] in (None, "") or data["date"].strip() == "":
-            raise_validation("Date cannot be blank")
-
-        return super().to_internal_value(data)
-
 
     def validate(self, attrs):
 
@@ -52,8 +43,7 @@ class AddVoucherExpenseSerializer(serializers.ModelSerializer):
             if attrs["amount"] is None:
                 raise_validation("Amount cannot be blank")
 
-            if attrs["amount"] < 0:
-                raise_validation("Amount must be a positive value")
+            validate_positive(attrs["amount"], "Amount")
 
         return attrs
     
@@ -70,7 +60,8 @@ class AddVoucherLiquidationSerializer(serializers.ModelSerializer):
         blank_message="Document revisions cannot be blank",
         required_message="Document revisions is required"
     )
-    voucher_date = serializers.DateField(
+    voucher_date = RequiredDateField(
+        blank_message="Voucher date cannot be blank",
         format='%m/%d/%Y',
         input_formats=['%m/%d/%Y'],
         error_messages={
@@ -147,13 +138,6 @@ class AddVoucherLiquidationSerializer(serializers.ModelSerializer):
             'excess_actual_expense_amount', 'remarks', 'expenses'
         ]
 
-    def to_internal_value(self, data):
-
-        if data["voucher_date"] in (None, "") or data["voucher_date"].strip() == "":
-            raise_validation("Voucher date cannot be blank")
-
-        return super().to_internal_value(data)
-
     def validate(self, attrs):
 
         if VoucherLiquidation.objects.filter(voucher_no=attrs["voucher_no"]).exists():
@@ -162,8 +146,7 @@ class AddVoucherLiquidationSerializer(serializers.ModelSerializer):
         if is_field_empty(attrs["document_revisions"]):
             raise_validation("Document revisions cannot be blank")
 
-        if attrs["voucher_amount"] < 0:
-            raise_validation("Voucher amount must be a positive value")
+        validate_positive(attrs["voucher_amount"], "Voucher amount")
 
         if is_field_empty(attrs["prepared_by"]):
             raise_validation("Prepared by/date cannot be blank")
@@ -171,11 +154,9 @@ class AddVoucherLiquidationSerializer(serializers.ModelSerializer):
         if is_field_empty(attrs["reviewed_and_received_by"]):
             raise_validation("Reviewed and received by/date cannot be blank")
 
-        if attrs["total"] < 0:
-            raise_validation("Total must be a positive value")
-            
-        if attrs["net_settlement"] < 0:
-            raise_validation("Net settlement must be a positive value")
+        validate_positive(attrs["total"], "Total")
+
+        validate_positive(attrs["net_settlement"], "Net settlement")
 
         if attrs.get('excess_cash_advance', False) is None:
             raise_validation("Excess cash advance cannot be blank")
@@ -221,104 +202,66 @@ class AddVoucherLiquidationSerializer(serializers.ModelSerializer):
             except Exception as e:
                 raise_validation(f"Something went wrong when creating the data {e}")
 
-class ImportXlsxInVoucherLiquidationSerializer(serializers.Serializer):
+class ImportXlsxInVoucherLiquidationSerializer(BaseExcelImportSerializer):
 
-    excel_file = serializers.FileField()
+    group_key_column = "Voucher No"
+    group_key_label = "vr_no"
 
-    @staticmethod
-    def validate(self, attrs):
-        file = attrs.get("excel_file")
-        if not file.name.endswith('.xlsx'):
-            raise serializers.ValidationError("Only CSV files are allowed.")
-        return attrs
-    
+    def import_row_group(self, vr_no, rows):
 
-    def create(self, validated_data):
+        first = rows[0]
 
-        excel_file = validated_data["excel_file"]
-        wb = load_workbook(filename=BytesIO(excel_file.read()), data_only=True)
-        sheet = wb.active
+        voucher_no = (
+            f"000{first["Voucher No"]}"
+            if not first["Voucher No"].startswith('000')
+            else first["Voucher No"]
+        )
 
-        grouped_data = defaultdict(list)
-        failed_imports = []
-        created_voucher = []
+        if VoucherLiquidation.objects.filter(voucher_no=voucher_no).exists():
+            return None
 
-        headers = [cell.value for cell in sheet[1]]
+        voucher_data = {
+            "voucher_no": voucher_no,
+            "document_revisions": first["Document Revisions"],
+            "voucher_date": datetime.strptime(first["Voucher Date"], "%m/%d/%Y").date(),
+            "voucher_amount": first["Voucher Amount"],
+            "prepared_by": first["Prepared By/Date"],
+            "reviewed_and_received_by": first["Reviewed and Received By/Date"],
+            "net_settlement": first["Net Settlement"],
+            "excess_cash_advance": str_to_bool(first["Excess Cash Advance"]),
+            "excess_actual_expense": str_to_bool(first["Excess Actual Expense"]),
+            "excess_actual_expense_amount": first["Excess Actual Expense Amount"],
+            "remarks": first["Remarks"]
+        }
 
-        # Group by voucher no
-        for rows in sheet.iter_rows(min_row=2, values_only=True):
-            row_dict = dict(zip(headers, rows))
-            voucher_no = row_dict.get("Voucher No")
-            if voucher_no:
-                grouped_data[voucher_no].append(row_dict)
+        items_data = [
+            {
+                "date": datetime.strptime(row["Date"], "%Y/%m/%d").date(),
+                "particulars": row['Particulars'],
+                "amount": row['Amount'],
+            }
+            for row in rows
+        ]
+
+        voucher_liquidation = create_bulk_items(
+            main_model=VoucherLiquidation,
+            child_model=VoucherExpense,
+            main_data=voucher_data,
+            children_data=items_data,
+            foreign_key_name='voucher_liquidation'
+        )
+
+        refresh_total(voucher_liquidation, 'expenses')
+
+        return voucher_liquidation
 
 
-        # Process each group
-        for vr_no, rows in grouped_data.items():
-            try:
-
-                first = rows[0]
-
-                voucher_no = (
-                    f"000{first["Voucher No"]}"
-                    if not first["Voucher No"].startswith('000')
-                    else first["Voucher No"]
-                )
-
-                if not VoucherLiquidation.objects.filter(voucher_no=voucher_no).exists():
-
-                    voucher_data = {
-                        "voucher_no": voucher_no,
-                        "document_revisions": first["Document Revisions"],
-                        "voucher_date": datetime.strptime(first["Voucher Date"], "%m/%d/%Y").date(),
-                        "voucher_amount": first["Voucher Amount"],
-                        "prepared_by": first["Prepared By/Date"],
-                        "reviewed_and_received_by": first["Reviewed and Received By/Date"],
-                        "net_settlement": first["Net Settlement"],
-                        "excess_cash_advance": str_to_bool(first["Excess Cash Advance"]),
-                        "excess_actual_expense": str_to_bool(first["Excess Actual Expense"]),
-                        "excess_actual_expense_amount": first["Excess Actual Expense Amount"],
-                        "remarks": first["Remarks"]
-                    }
-
-                    items_data = [
-                        {
-                            "date": datetime.strptime(row["Date"], "%Y/%m/%d").date(),
-                            "particulars": row['Particulars'],
-                            "amount": row['Amount'],
-                        }
-                        for row in rows
-                    ]
-
-                    voucher_liquidation = create_bulk_items(
-                        main_model=VoucherLiquidation,
-                        child_model=VoucherExpense,
-                        main_data=voucher_data,
-                        children_data=items_data,
-                        foreign_key_name='voucher_liquidation'
-                    )
-
-                    total = voucher_liquidation.expenses.aggregate(total=Sum('amount'))['total'] or 0
-                    voucher_liquidation.total = total
-                    voucher_liquidation.save(update_fields=['total'])
-
-                    created_voucher.append(voucher_liquidation)
-                else:
-                    continue
-
-            except Exception as e:
-                failed_imports.append({
-                    "vr_no": vr_no,
-                    "error": str(e)
-                })
-
-        if failed_imports:
-            raise serializers.ValidationError({
-                "message": "Some rows failed to import.",
-                "failures": failed_imports
-            })
-        
-        return created_voucher
+def format_voucher_date(obj):
+    """Format a VoucherLiquidation's date as M/D/YY (shared by the view serializers)."""
+    date = obj.voucher_date
+    if date:
+        return f"{date.month}/{date.day}/{date.strftime('%y')}"
+    return None
 
 
 class ViewVoucherLiquidationSerializer(serializers.ModelSerializer):
@@ -330,13 +273,8 @@ class ViewVoucherLiquidationSerializer(serializers.ModelSerializer):
         model = VoucherLiquidation
         fields = ['voucher_id', 'voucher_no', 'voucher_date']
 
-
     def get_voucher_date(self, obj):
-        date = obj.voucher_date
-        if date:
-            return f"{date.month}/{date.day}/{date.strftime('%y')}"
-        return None
-    
+        return format_voucher_date(obj)
 
 class SearchVoucherLiquidationSerializer(serializers.ModelSerializer):
 
@@ -349,10 +287,7 @@ class SearchVoucherLiquidationSerializer(serializers.ModelSerializer):
 
 
     def get_voucher_date(self, obj):
-        date = obj.voucher_date
-        if date:
-            return f"{date.month}/{date.day}/{date.strftime('%y')}"
-        return None
+        return format_voucher_date(obj)
 
 class ViewVoucherExpensesDetailsSerializer(serializers.ModelSerializer):
 
@@ -380,10 +315,7 @@ class ViewVoucherLiquidationDetailsSerializer(serializers.ModelSerializer):
         ]
 
     def get_voucher_date(self, obj):
-        date = obj.voucher_date
-        if date:
-            return f"{date.month}/{date.day}/{date.strftime('%y')}"
-        return None
+        return format_voucher_date(obj)
 
 
 class UpdateVoucherExpensesSerializer(serializers.ModelSerializer):
@@ -392,7 +324,8 @@ class UpdateVoucherExpensesSerializer(serializers.ModelSerializer):
         blank_message="Voucher expense id cannot be blank",
         required_message="Voucher expense id is required for updating"
     )
-    date = serializers.DateField(
+    date = RequiredDateField(
+        blank_message="Date cannot be blank",
         input_formats=['%Y-%m-%d'],
         error_messages={
             "invalid": "Date must use this format: YYYY-MM-DD"
@@ -416,14 +349,6 @@ class UpdateVoucherExpensesSerializer(serializers.ModelSerializer):
         model = VoucherExpense
         fields = ['voucher_expense_id', 'date', 'particulars', 'amount']
 
-    def to_internal_value(self, data):
-
-        if data["date"] in (None, "") or data["date"].strip() == "":
-            raise_validation("Date cannot be blank")
-
-        return super().to_internal_value(data)
-
-
     def validate(self, attrs):
 
         if is_field_empty(attrs["voucher_expense_id"]):
@@ -432,8 +357,7 @@ class UpdateVoucherExpensesSerializer(serializers.ModelSerializer):
         if is_field_empty(attrs["particulars"]):
             raise_validation("Particulars cannot be blank")
 
-        if attrs["amount"] < 0:
-            raise_validation("Amount must be a positive value")
+        validate_positive(attrs["amount"], "Amount")
 
         return attrs
     
@@ -445,7 +369,8 @@ class UpdateVoucherLiquidationSerializer(serializers.ModelSerializer):
         required_message="Document revisions is required"
     )
 
-    voucher_date = serializers.DateField(
+    voucher_date = RequiredDateField(
+        blank_message="Voucher date cannot be blank",
         input_formats=['%m/%d/%y'],
         error_messages={
             "invalid": "Voucher Date must use this format: MM/DD/YY"
@@ -520,13 +445,6 @@ class UpdateVoucherLiquidationSerializer(serializers.ModelSerializer):
             'excess_actual_expense_amount', 'remarks', 'expenses'
         ]
 
-    def to_internal_value(self, data):
-
-        if data["voucher_date"] in (None, "") or data["voucher_date"].strip() == "":
-            raise_validation("Voucher date cannot be blank")
-
-        return super().to_internal_value(data)
-
     def validate(self, attrs):
 
         if is_field_empty(attrs["document_revisions"]):
@@ -563,28 +481,13 @@ class UpdateVoucherLiquidationSerializer(serializers.ModelSerializer):
         # Extract the nested data items
         expenses_data = validated_data.pop('expenses')
 
-
-        # Updating voucher liquidations
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
-        instance.save()
-
-        # Convert keys to string for comparison
-        existing_items = {str(item.id): item for item in instance.expenses.all()}
-        # Update existing delivery items
-        for item_data in expenses_data:
-            item_id = str(item_data.get("voucher_expense_id"))
-
-            if item_id and item_id in existing_items:
-                item_instance = existing_items[item_id]
-
-                for attr, value in item_data.items():
-                    setattr(item_instance, attr, value)
-
-                item_instance.save()
-
-        # total = instance.expenses.aggregate(total=Sum('amount'))['total'] or 0
-        # instance.total = total
-        # instance.save(update_fields=['total'])
+        # Updating voucher liquidation and its existing expenses
+        update_parent_and_children(
+            instance,
+            parent_fields=validated_data,
+            children_data=expenses_data,
+            children_attr='expenses',
+            child_lookup_key='voucher_expense_id',
+        )
 
         return instance

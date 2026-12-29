@@ -56,7 +56,7 @@ class ListActivityLogSerializer(serializers.ModelSerializer):
         first_name = getattr(user, 'first_name', None)
         last_name = getattr(user, 'last_name', None)
 
-        profile_image = getattr(getattr(user, 'user_profile', None), 'picture', None).url
+        profile_image = getattr(getattr(getattr(user, 'user_profile', None), 'picture', None), 'url', None)
 
         data["first_name"] = first_name
         data["last_name"] = last_name

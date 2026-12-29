@@ -110,17 +110,34 @@ class ListFolderSerializer(serializers.ModelSerializer):
         data["uploaded_by"] = get_uploaded_by(instance.owner)
 
         return data
-    
-class ListFileDetailSerializer(serializers.ModelSerializer):
+
+
+def get_file_type(obj):
+    guessed_ext = mimetypes.guess_extension(getattr(obj, 'mime_type', None)) or ""
+
+    return guessed_ext.lstrip(".")
+
+
+def humanize_file_size(size_in_bytes):
+    size = size_in_bytes
+
+    for unit in ['bytes', 'KB', 'MB']:
+        if size < 1024:
+            return f"{size:.2f} {unit}"
+        size /= 1024
+
+    return f"{size:.2f} GB"
+
+
+# Nested inside folder detail responses (no "uploaded_by")
+class FolderFileDetailSerializer(serializers.ModelSerializer):
 
     file_id = serializers.UUIDField(source='id')
     file_type = serializers.SerializerMethodField()
     file_url = serializers.URLField(source='url')
 
     def get_file_type(self, obj):
-        guessed_ext = mimetypes.guess_extension(getattr(obj, 'mime_type', None)) or ""
-
-        return guessed_ext.lstrip(".")
+        return get_file_type(obj)
 
     class Meta:
         model = File
@@ -130,15 +147,33 @@ class ListFileDetailSerializer(serializers.ModelSerializer):
 
         data = super().to_representation(instance)
 
-        size = data.pop('file_size')
-
-        for unit in ['bytes', 'KB', 'MB']:
-            if size < 1024:
-                data["file_size"] = f"{size:.2f} {unit}"
-                break
-            size /= 1024
+        data["file_size"] = humanize_file_size(data.pop('file_size'))
 
         return data
+
+
+class ListFileDetailSerializer(serializers.ModelSerializer):
+
+    file_type = serializers.SerializerMethodField()
+    file_url = serializers.URLField(source='url')
+    file_id = serializers.UUIDField(source='id')
+
+    def get_file_type(self, obj):
+        return get_file_type(obj)
+
+    def to_representation(self, instance):
+
+        data = super().to_representation(instance)
+
+        data["file_size"] = humanize_file_size(data.pop('file_size'))
+
+        data["uploaded_by"] = get_uploaded_by(instance.owner)
+
+        return data
+
+    class Meta:
+        model = File
+        fields = ['file_id', 'file_name', 'file_url', 'file_type', 'file_size', 'created_at']
 
 
 class ListSubFolderSerializer(serializers.ModelSerializer):
@@ -157,7 +192,7 @@ class ListSubFolderSerializer(serializers.ModelSerializer):
 class ListFolderDetailSerializer(serializers.ModelSerializer):
 
     folder_id = serializers.UUIDField(source="id")
-    files = ListFileDetailSerializer(many=True)
+    files = FolderFileDetailSerializer(many=True)
     sub_folder = serializers.SerializerMethodField()
 
     class Meta:
@@ -187,7 +222,7 @@ class ListFolderDetailSerializer(serializers.ModelSerializer):
         return list(reversed(previous_folders))
 
     def get_sub_folder(self, obj):
-        sub_folders = obj.subfolders.select_related('owner')
+        sub_folders = obj.subfolders.select_related('owner', 'owner__user_profile')
         return ListSubFolderSerializer(
             sub_folders,
             many=True,
@@ -327,44 +362,6 @@ class FileUploadSerializer(serializers.Serializer):
 
         return results
 
-
-class ListFileDetailSerializer(serializers.ModelSerializer):
-    
-    file_type = serializers.SerializerMethodField()
-    file_url = serializers.URLField(source='url')
-    file_id = serializers.UUIDField(source='id')
-
-    def get_uploaded_by(self, obj):
-        owner = getattr(obj, 'owner', None)
-        return f"{getattr(owner, 'first_name', None)} {getattr(owner, 'last_name', None)}"
-    
-    def get_file_type(self, obj):
-
-        guessed_ext = mimetypes.guess_extension(getattr(obj, 'mime_type', None)) or ""
-
-        return guessed_ext.lstrip(".")
-    
-    def to_representation(self, instance):
-
-        data = super().to_representation(instance)
-
-        size = data.pop('file_size')
-
-        for unit in ['bytes', 'KB', 'MB']:
-            if size < 1024:
-                data["file_size"] = f"{size:.2f} {unit}"
-                break
-            size /= 1024
-
-        data["uploaded_by"] = get_uploaded_by(instance.owner)
-
-        return data
-
-    class Meta:
-        model = File
-        fields = ['file_id' ,'file_name', 'file_url', 'file_type', 'file_size', 'created_at']
-
-    
 
 class ZipDownloadFileSerializer(serializers.Serializer):
 

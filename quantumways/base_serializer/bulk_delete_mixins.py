@@ -66,14 +66,13 @@ class BulkDeleteMixin:
                 status_code=status.HTTP_404_NOT_FOUND
             )
 
-        for instance in qs:
-            if hasattr(self, "log_activity"):
-                self.log_activity(
-                    request,
-                    instance,
-                    self.delete_activity_type_message,
-                    self.delete_activity_changes_message
-                )
+        if hasattr(self, "log_activity_bulk"):
+            self.log_activity_bulk(
+                request,
+                qs,
+                self.delete_activity_type_message,
+                self.delete_activity_changes_message
+            )
 
         qs.delete()
 

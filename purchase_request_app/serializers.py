@@ -1,13 +1,11 @@
 from rest_framework import serializers
 from .models import PurchaseItem, PurchaseRequest
-from quantumways.utils import is_field_empty, raise_validation, CustomCharField
+from quantumways.utils import is_field_empty, raise_validation, CustomCharField, validate_positive, RequiredDateField, RequiredDateTimeField
 from quantumways.utils import Base64ImageField
 from quantumways.constants import RequestStatus
-from quantumways.services.services import create_bulk_items
-from collections import defaultdict
+from quantumways.services.services import create_bulk_items, update_parent_and_children
+from quantumways.import_excel import BaseExcelImportSerializer
 from datetime import datetime
-from io import BytesIO
-from openpyxl import load_workbook
 
 class AddPurchaseItemsInTopManagementSerializer(serializers.ModelSerializer):
     no = serializers.IntegerField(
@@ -48,16 +46,14 @@ class AddPurchaseItemsInTopManagementSerializer(serializers.ModelSerializer):
         if attrs["no"] is None:
             raise_validation("No cannot be blank")
 
-        if attrs["no"] < 0:
-            raise_validation("No must be positive value")
+        validate_positive(attrs["no"], "No", message="No must be positive value")
 
         quantity = attrs["quantity"]
 
         if quantity is None:
             raise_validation("Quantity cannot be blank")
 
-        if quantity < 0:
-            raise_validation("Quantity must be positive value")
+        validate_positive(quantity, "Quantity", message="Quantity must be positive value")
 
         if is_field_empty(attrs["unit"]):
             raise_validation("Unit cannot be blank")
@@ -71,100 +67,53 @@ class AddPurchaseItemsInTopManagementSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class ImportXlslInPurchaseRequestSerializer(serializers.Serializer):
+class ImportXlslInPurchaseRequestSerializer(BaseExcelImportSerializer):
 
-    excel_file = serializers.FileField()
+    group_key_column = "PR No"
+    group_key_label = "pr_no"
 
-    def validate(self, attrs):
-        file = attrs.get("excel_file")
-        if not file.name.endswith('.xlsx'):
-            raise serializers.ValidationError("Only Excel files are allowed.")
-        return attrs
+    def import_row_group(self, pr_no, rows):
 
-    def create(self, validated_data):
+        first = rows[0]
 
-        excel_file = validated_data["excel_file"]
-        wb = load_workbook(filename=BytesIO(excel_file.read()), data_only=True)
-        sheet = wb.active
+        if PurchaseRequest.objects.filter(pr_no=first["PR No"]).exists():
+            return None
 
-        # Extract the headers
-        headers = [cell.value for cell in sheet[1]]
+        pr_data = {
+            "pr_no": f"00{first['PR No']}",
+            "document_revisions": first["Document Revisions"],
+            "date_requested": first["Date Requested"],
+            "date_needed": first["Date Needed"],
+            "project_name": first['Project Name'],
+            "location": first['Location'],
+            "prepared_by": first['Prepared By'],
+            "requested_signature": first.get('Requested Signature'),
+            "remarks": first.get('Remarks'),
+            "approved_by": first.get('Approved By'),
+            "approved_signature": first.get('Approved Signature'),
+            "date_time": datetime.strptime(first["Date/Time"], '%m/%d/%Y').date(),
+            "request_status": first['Request Status'],
+            "final_remarks": first['Remarks']
+        }
 
-        grouped_data = defaultdict(list)
-        failed_imports = []
-        created_request = []
+        items_data = [
+            {
+                "no": row["No"],
+                "quantity": row['Quantity'],
+                "unit": row['Unit'],
+                "description": row['Description'],
+                "purpose": row['Purpose']
+            }
+        for row in rows
+        ]
 
-
-        for row in sheet.iter_rows(min_row=2, values_only=True):
-            row_dict = dict(zip(headers, row))
-            pr_no = row_dict.get("PR No")
-            if pr_no:
-                grouped_data[pr_no].append(row_dict)
-
-
-        # Process each group
-        for pr_no, rows in grouped_data.items():
-
-            try:
-
-                first = rows[0]
-
-                if not PurchaseRequest.objects.filter(pr_no=first["PR No"]).exists():
-                    
-                    pr_data = {
-                        "pr_no": f"00{first['PR No']}",
-                        "document_revisions": first["Document Revisions"],
-                        "date_requested": first["Date Requested"],
-                        "date_needed": first["Date Needed"],
-                        "project_name": first['Project Name'],
-                        "location": first['Location'],
-                        "prepared_by": first['Prepared By'],
-                        "requested_signature": first.get('Requested Signature'),
-                        "remarks": first.get('Remarks'),
-                        "approved_by": first.get('Approved By'),
-                        "approved_signature": first.get('Approved Signature'),
-                        "date_time": datetime.strptime(first["Date/Time"], '%m/%d/%Y').date(),
-                        "request_status": first['Request Status'],
-                        "final_remarks": first['Remarks']
-                    }
-
-                    items_data = [
-                        {
-                            "no": row["No"],
-                            "quantity": row['Quantity'],
-                            "unit": row['Unit'],
-                            "description": row['Description'],
-                            "purpose": row['Purpose']
-                        }
-                    for row in rows
-                    ]
-
-                    purchase_request = create_bulk_items(
-                        main_model=PurchaseRequest,
-                        child_model=PurchaseItem,
-                        main_data=pr_data,
-                        children_data=items_data,
-                        foreign_key_name='purchase_request'
-                    )
-
-                    created_request.append(purchase_request)
-                else:
-                    continue
-
-
-            except Exception as e:
-                failed_imports.append({
-                    "pr_no": pr_no,
-                    "error": str(e)
-                })
-
-        if failed_imports:
-            raise serializers.ValidationError({
-                "message": "Some rows failed to import.",
-                "failures": failed_imports
-            })
-            
-        return created_request
+        return create_bulk_items(
+            main_model=PurchaseRequest,
+            child_model=PurchaseItem,
+            main_data=pr_data,
+            children_data=items_data,
+            foreign_key_name='purchase_request'
+        )
 
 
 class AddPurchaseRequestInTopManagementSerializer(serializers.ModelSerializer):
@@ -173,14 +122,17 @@ class AddPurchaseRequestInTopManagementSerializer(serializers.ModelSerializer):
         blank_message="Document revisions cannot be blank",
         required_message="Document revisions is required"
     )
-    date_requested = serializers.DateField(
+    date_requested = RequiredDateField(
+        blank_message="Date requested cannot be blank",
         input_formats=['%Y-%m-%d'],
         error_messages={"invalid": "Date requested must use this format: YYYY-MM-DD"}
     )
-    date_needed = serializers.DateField(
+    date_needed = RequiredDateField(
+        blank_message="Date needed cannot be blank",
         input_formats=['%Y-%m-%d'],
         error_messages={"invalid": "Date needed must use this format: YYYY-MM-DD"}
     )
+    date_time = RequiredDateTimeField(blank_message="Date time cannot be blank")
     project_name = CustomCharField(
         blank_message="Project name cannot be blank",
         required_message="Project name is required"
@@ -220,19 +172,6 @@ class AddPurchaseRequestInTopManagementSerializer(serializers.ModelSerializer):
     class Meta:
         model = PurchaseRequest
         fields = '__all__'
-
-    def to_internal_value(self, data):
-        
-        if data["date_requested"] in (None, "") or data["date_requested"].strip() == "":
-            raise_validation("Date requested cannot be blank")
-
-        if data["date_needed"] in (None, "") or data["date_needed"].strip() == "":
-            raise_validation("Date needed cannot be blank")
-
-        if data["date_time"] in (None, "") or data["date_time"].strip() == "":
-            raise_validation("Date time cannot be blank")
-
-        return super().to_internal_value(data)
 
     def validate(self, attrs):
 
@@ -290,7 +229,6 @@ class AddPurchaseRequestInTopManagementSerializer(serializers.ModelSerializer):
         #     item.save(update_fields=['no'])
 
         return purchase_request
-
 
 
 class ViewPurchaseRequestInTopManagementSerializer(serializers.ModelSerializer):
@@ -380,14 +318,12 @@ class UpdatePurchaseItemsSerializer(serializers.ModelSerializer):
         if attrs["no"] is None:
             raise_validation("No cannot be blank")
 
-        if attrs["no"] < 0:
-            raise_validation("No must be positive value")
+        validate_positive(attrs["no"], "No", message="No must be positive value")
 
         if attrs["quantity"] is None:
             raise_validation("Quantity cannot be blank")
 
-        if attrs["quantity"] < 0:
-            raise_validation("Quantity must be positive value")
+        validate_positive(attrs["quantity"], "Quantity", message="Quantity must be positive value")
 
         if is_field_empty(attrs["unit"]):
             raise_validation("Unit cannot be blank")
@@ -406,12 +342,15 @@ class UpdatePurchaseRequestSerializer(serializers.ModelSerializer):
         blank_message="Document revisions cannot be blank",
         required_message="Document revisions is required"
     )
-    date_requested = serializers.DateField(
+    date_requested = RequiredDateField(
+        blank_message="Date requested cannot be blank",
         error_messages={"invalid": "Date requested must use this format: YYYY-MM-DD"}
     )
-    date_needed = serializers.DateField(
+    date_needed = RequiredDateField(
+        blank_message="Date needed cannot be blank",
         error_messages={"invalid": "Date needed must use this format: YYYY-MM-DD"}
     )
+    date_time = RequiredDateTimeField(blank_message="Date time cannot be blank")
     project_name = CustomCharField(
         blank_message="Project name cannot be blank",
         required_message="Project name is required"
@@ -459,17 +398,6 @@ class UpdatePurchaseRequestSerializer(serializers.ModelSerializer):
         ]
 
     
-    def to_internal_value(self, data):
-
-        if data.get('date_requested') in (None, "") or data.get('date_requested').strip() == "":
-            raise_validation("Date requested cannot be blank")
-        if data.get('date_needed') in (None, "") or data.get('date_needed').strip() == "":
-            raise_validation("Date needed cannot be blank")
-        if data.get('date_time') in (None, "") or data.get('date_time').strip() == "":
-            raise_validation("Date time cannot be blank")
-            
-        return super().to_internal_value(data)
-
     def validate(self, attrs):
 
         if is_field_empty(attrs["document_revisions"]):
@@ -504,29 +432,18 @@ class UpdatePurchaseRequestSerializer(serializers.ModelSerializer):
 
         return attrs
     
-    def update(self, instance, validated_data): 
+    def update(self, instance, validated_data):
 
         # Extract the nested data items
         items_data = validated_data.pop('purchase_items')
 
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
-        instance.save()
-
-
-        # Convert keys to string for comparison
-        existing_items = {str(item.id): item for item in instance.purchase_items.all()}
-        # Update existing delivery items
-        for item_data in items_data:
-            item_id = str(item_data.get("purchase_item_id"))
-
-            if item_id and item_id in existing_items:
-                item_instance = existing_items[item_id]
-
-                for attr, value in item_data.items():
-                    setattr(item_instance, attr, value)
-
-                item_instance.save()
+        update_parent_and_children(
+            instance,
+            parent_fields=validated_data,
+            children_data=items_data,
+            children_attr='purchase_items',
+            child_lookup_key='purchase_item_id',
+        )
 
         return instance
 

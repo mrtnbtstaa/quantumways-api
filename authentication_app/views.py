@@ -3,6 +3,7 @@ from rest_framework.exceptions import NotFound, ValidationError
 from authentication_app.models import User
 from rest_framework import generics, status, mixins
 from django_filters import rest_framework as filters
+from quantumways.throttling.method_throttle_mixin import MethodThrottleMixin
 from quantumways.throttling.token_bucket_throttle import TokenBucketThrottle
 from rest_framework_simplejwt.views import TokenRefreshView, TokenObtainPairView
 from quantumways.constants import Role
@@ -93,6 +94,7 @@ class LogoutView(generics.CreateAPIView):
         )
 
 class UserAdminView(
+    MethodThrottleMixin,
     mixins.ListModelMixin,
     generics.GenericAPIView
 ):
@@ -104,17 +106,12 @@ class UserAdminView(
     filter_backends = (filters.DjangoFilterBackend,)
     filterset_class = UserFilter
 
-    def get_throttles(self):
-        # Apply the custom rate limiting only for POST request using the TokenBucketThrottle
-        if self.request.method == "POST":
-            return [TokenBucketThrottle()]
-        return super().get_throttles()
-
     def get_base_queryset(self):
         return User.objects.select_related(
             'user_role',
             'user_profile',
-            'user_information'
+            'user_information',
+            'user_emergency_information'
         ).filter(user_role__role__in=Role.ROLES).annotate(
             full_name=Concat(
                 Coalesce('first_name', Value(' ')),
@@ -133,13 +130,7 @@ class UserAdminView(
 
             if self.kwargs.get(self.lookup_url_kwarg):
 
-                return base_queryset.filter(id=self.kwargs["user_id"]).values(
-                    'id', 'first_name', 'last_name',
-                    'user_role__role', 'user_profile__picture',
-                    'user_information__contact_number',
-                    'user_information__address',
-                    'is_user_active', 'email', 'date_joined', 'last_active'
-                )
+                return base_queryset.filter(id=self.kwargs["user_id"])
 
             else:
 
@@ -151,13 +142,7 @@ class UserAdminView(
                         Q(last_name__icontains=search)
                     )
                 else:
-                    return base_queryset.values(
-                        'id', 'first_name', 'last_name',
-                        'user_role__role', 'user_profile__picture',
-                        'user_information__contact_number',
-                        'user_information__address',
-                        'is_user_active', 'email', 'date_joined', 'last_active'
-                    ).order_by('created_at')
+                    return base_queryset.order_by('created_at')
 
     def get_serializer_class(self):
         if self.request.method == "POST":
@@ -331,16 +316,16 @@ class UsersChangePasswordView(generics.UpdateAPIView):
 
 
 
-class UsersUpdateInformationInAdminView(generics.RetrieveUpdateAPIView):
+class UsersUpdateInformationInAdminView(
+    MethodThrottleMixin,
+    generics.RetrieveUpdateAPIView
+):
 
     permission_classes = [IsAuthenticated]
     lookup_field = 'user_id'
 
-    def get_throttles(self):
-        # Apply the custom rate limiting only for PATCH request using the TokenBucketThrottle
-        if self.request.method == "PATCH":
-            return [TokenBucketThrottle()]
-        return super().get_throttles()
+    # Apply the custom rate limiting only for PATCH request using the TokenBucketThrottle
+    throttled_methods = frozenset({"PATCH"})
 
     def get_base_queryset(self):
         return (
@@ -357,23 +342,8 @@ class UsersUpdateInformationInAdminView(generics.RetrieveUpdateAPIView):
 
         base_queryset = self.get_base_queryset()
 
-        if self.request.method == "GET":
-            base_queryset = base_queryset.values(
-                'id',
-                'first_name',
-                'last_name',
-                'email',
-                'user_information__contact_number',
-                'user_information__address',
-                'user_profile__picture',
-                'user_emergency_information__name',
-                'user_emergency_information__contact_number'
-            ).filter(
-                user_role__role__in=Role.ROLES,
-                id=self.kwargs.get('user_id')
-            )
-
-        # Patch request
+        # Both GET and PATCH serialize model instances with the relations
+        # preloaded via select_related
         return base_queryset.filter(
             user_role__role__in=Role.ROLES,
             id=self.kwargs.get('user_id')
@@ -397,7 +367,10 @@ class UsersUpdateInformationInAdminView(generics.RetrieveUpdateAPIView):
 
         if serializer.is_valid():
             user = serializer.save()
-            user.refresh_from_db() # Refresh the db to get the latest update
+            # Re-fetch once with all relations to avoid per-relation queries below
+            user = User.objects.select_related(
+                'user_role', 'user_information', 'user_profile', 'user_emergency_information'
+            ).get(pk=user.pk)
             return response_message_utils(
                 message="Successfully update the personal information",
                 data={

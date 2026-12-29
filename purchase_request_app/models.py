@@ -1,5 +1,7 @@
 from django.db import models
+from django.db.models import Q
 from quantumways.models import TimestampModel
+from quantumways.utils import next_sequential_number
 import uuid
 from cloudinary_storage.storage import MediaCloudinaryStorage
 from quantumways.constants import RequestStatus
@@ -25,27 +27,22 @@ class PurchaseRequest(TimestampModel):
 
     final_remarks = models.CharField(null=True)
 
+    class Meta:
+        indexes = [
+            models.Index(fields=["created_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=["pr_no"], name="unique_purchaserequest_pr_no"),
+        ]
+
     def __str__(self):
         return f"{self.pr_no or self.id}"
     
     def save(self, *args, **kwargs):
         # Only save the latest control no if self control no is None
         if self.pr_no in (None, ""):
-            pr_nos = PurchaseRequest.objects.exclude(pr_no__isnull=True).exclude(pr_no="").values_list("pr_no", flat=True)
-
-            # Filter only numeric control numbers
-            numeric_pr_nos = []
-            for c in pr_nos:
-                try:
-                    numeric_pr_nos.append(int(c))
-                except ValueError:
-                    continue
-
-            # Determine the next number
-            next_pr_no = max(numeric_pr_nos, default=0) + 1
-            
             # Format it to always start with "00"
-            self.pr_no = f"00{next_pr_no}"
+            self.pr_no = f"00{next_sequential_number(PurchaseRequest, 'pr_no')}"
 
         super().save(*args, **kwargs)
 
@@ -58,6 +55,11 @@ class PurchaseItem(models.Model):
     unit = models.CharField(max_length=50)
     description = models.CharField(max_length=100, null=True)
     purpose = models.CharField(max_length=100, null=True)
-    
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(quantity__gte=1), name="check_purchaseitem_quantity_positive"),
+        ]
+
     def __str__(self):
         return f"{self.description} ({self.quantity} {self.unit})"

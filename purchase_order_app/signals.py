@@ -1,7 +1,7 @@
 from django.db.models.signals import post_save, post_delete
 from django.dispatch import receiver
 from .models import PurchaseItem
-from django.db.models import Sum
+from quantumways.services.services import refresh_total
 import logging
 logger = logging.getLogger(__name__)
 
@@ -9,11 +9,7 @@ logger = logging.getLogger(__name__)
 def update_total_amount(sender, instance, **kwargs):
     # Purchase request model instance
     purchase_order = instance.purchase_order
-    
-    total = purchase_order.items.aggregate(total=Sum('amount'))['total'] or 0
 
-    purchase_order.total_amount = total
+    refresh_total(purchase_order, 'items', total_field='total_amount')
 
-    purchase_order.save(update_fields=['total_amount'])
-
-    logger.info(f"Updated total for PR {purchase_order.po_control_no} = {total}")
+    logger.info(f"Updated total for PR {purchase_order.po_control_no} = {purchase_order.total_amount}")

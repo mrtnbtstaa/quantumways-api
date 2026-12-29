@@ -1,13 +1,10 @@
 from rest_framework import serializers
 from .models import PurchaseOrder, PurchaseItem, PurchaseAdditionalInformation, PurchaseProject, PurchaseVendee
-from quantumways.utils import is_field_empty, raise_validation, CustomCharField, CustomIntegerField, CustomDecimalField, str_to_bool
+from quantumways.utils import is_field_empty, raise_validation, CustomCharField, CustomIntegerField, CustomDecimalField, str_to_bool, validate_positive, RequiredDateField
 # from quantumways.constants import RequestStatus
-from quantumways.services.services import create_bulk_items
-from collections import defaultdict
+from quantumways.services.services import create_bulk_items, update_parent_and_children, refresh_total
+from quantumways.import_excel import BaseExcelImportSerializer
 from django.db import transaction
-from io import BytesIO
-from openpyxl import load_workbook
-from django.db.models import Sum
 from datetime import datetime
 from master_list_app.models import Supplier, Product
 
@@ -56,23 +53,20 @@ class AddPurchaseItemsInTopManagementSerializer(serializers.ModelSerializer):
         unit_price = attrs["unit_price"]
         amount = attrs["amount"]
 
-        if quantity < 0:
-            raise_validation("Quantity must be positive value")
-            
+        validate_positive(quantity, "Quantity", message="Quantity must be positive value")
+
         if is_field_empty(attrs["description"]):
             raise_validation("Description cannot be blank")
 
         if not Product.objects.filter(item__icontains=attrs["description"]).exists():
             raise_validation("No description found")
 
-        if unit_price < 0:
-            raise_validation("Unit price must be positive value")
+        validate_positive(unit_price, "Unit price", message="Unit price must be positive value")
 
         if is_field_empty(attrs["unit"]):
             raise_validation("Unit cannot be blank")
 
-        if amount < 0:
-            raise_validation("Amount must be positive value")
+        validate_positive(amount, "Amount", message="Amount must be positive value")
 
 
         return attrs
@@ -225,7 +219,8 @@ class AddPurchaseOrderInTopManagementSerializer(serializers.ModelSerializer):
         blank_message="Pr number cannot be blank",
         required_message="Pr number is required"
     )
-    po_date = serializers.DateField(
+    po_date = RequiredDateField(
+        blank_message="Po date cannot be blank",
         error_messages={
             "null": "Po Date cannot be blank",
             "invalid": "Po Date must use this format: MM/DD/YY"
@@ -254,13 +249,6 @@ class AddPurchaseOrderInTopManagementSerializer(serializers.ModelSerializer):
     class Meta:
         model = PurchaseOrder
         fields = ['po_control_no', 'document_revisions', 'pr_no', 'po_date', 'cash_payment', 'cheque_payment', 'po_date', 'vendee', 'project', 'additional_information', 'items']
-
-    def to_internal_value(self, data):
-
-        if data["po_date"] in (None, "") or data["po_date"].strip() == "":
-            raise_validation("Po date cannot be blank")
-
-        return super().to_internal_value(data)
 
     def validate(self, attrs):
 
@@ -307,9 +295,7 @@ class AddPurchaseOrderInTopManagementSerializer(serializers.ModelSerializer):
                     foreign_key_name='purchase_order'
                 )
 
-                total = purchase_order.items.aggregate(total=Sum('amount'))['total'] or 0
-                purchase_order.total_amount = total
-                purchase_order.save(update_fields=['total_amount'])
+                refresh_total(purchase_order, 'items', total_field='total_amount')
 
                 # Create the purchase vendee
                 purchase_vendee = PurchaseVendee.objects.create(purchase_order=purchase_order, **purchase_vendee_data)
@@ -326,124 +312,74 @@ class AddPurchaseOrderInTopManagementSerializer(serializers.ModelSerializer):
             except Exception as e:
                 raise_validation("Something went wrong when creating the data")
 
-class ImportXlxsInPurchaseOrdersSerializer(serializers.Serializer):
+class ImportXlxsInPurchaseOrdersSerializer(BaseExcelImportSerializer):
 
-    excel_file = serializers.FileField()
+    group_key_column = 'PO Control No'
+    group_key_label = "pr_no"
 
-    @staticmethod
-    def validate(self, attrs):
-        file = attrs.get("excel_file")
-        if not file.name.endswith('.xlsx'):
-            raise serializers.ValidationError("Only Excel files are allowed.")
-        return attrs
-    
+    def import_row_group(self, pr_no, rows):
 
-    def create(self, validated_data):
-        excel_file = validated_data["excel_file"]
-        wb = load_workbook(filename=BytesIO(excel_file.read()), data_only=True)
-        sheet = wb.active
-        grouped_data = defaultdict(list)
-        failed_imports = []
-        created_orders = []
+        first = rows[0]
 
+        if PurchaseOrder.objects.filter(po_control_no=first["PO Control No"]).exists():
+            return None
 
-        headers = [cell.value for cell in sheet[1]]
+        pr_data = {
+            "po_control_no": first["PO Control No"],
+            "document_revisions": first["Document Revisions"],
+            "pr_no": first["PR Number"],
+            "po_date": datetime.strptime(first["PO Date"], '%m/%d/%y').date(),
+            "cash_payment": str_to_bool(first["Cash Payment"]),
+            "cheque_payment": str_to_bool(first["Cheque Payment"]),
+            "total_amount": 0
+        }
 
+        items_data = [
+            {
+                "quantity": row['Qty'],
+                "description": row['Description'],
+                "unit_price": row['Unit Price'],
+                "unit": row['Unit'],
+                "amount": row['Amount']
+            }
+            for row in rows
+        ]
 
-        # Group the per rows
-        for rows in sheet.iter_rows(min_row=2, values_only=True):
+        purchase_order = create_bulk_items(
+            main_model=PurchaseOrder,
+            child_model=PurchaseItem,
+            main_data=pr_data,
+            children_data=items_data,
+            foreign_key_name='purchase_order'
+        )
 
-            row_dict = dict(zip(headers, rows))
-            po_control_no = row_dict.get('PO Control No')
-            if po_control_no:
-                grouped_data[po_control_no].append(row_dict)
+        refresh_total(purchase_order, 'items', total_field='total_amount')
 
-        # Process each group
-        for pr_no, rows in grouped_data.items():
-            try:
+        PurchaseVendee.objects.create(
+            purchase_order=purchase_order,
+            company_name=first["Company Name"],
+            address=first["Address"],
+            contact_person=first["Contact Person"],
+            phone_email=first["Phone/Email"]
+        )
 
-                first = rows[0]
+        PurchaseProject.objects.create(
+            purchase_order=purchase_order,
+            project_name=first["Project Name"],
+            address=first["Address"],
+            contact_person=first["Contact Person"],
+            phone_email=first["Phone/Email"]
+        )
 
+        PurchaseAdditionalInformation.objects.create(
+            purchase_order=purchase_order,
+            for_delivery=str_to_bool(first.get("For Delivery", False)),
+            for_pick_up_by=first.get("For pick up by", ""),
+            for_pick_up_by_text=first.get("For pick up by text", ""),
+            remarks=first["Remarks"]
+        )
 
-                if not PurchaseOrder.objects.filter(po_control_no=first["PO Control No"]).exists():
-                    pr_data = {
-                        "po_control_no": first["PO Control No"],
-                        "document_revisions": first["Document Revisions"],
-                        "pr_no": first["PR Number"],
-                        "po_date": datetime.strptime(first["PO Date"], '%m/%d/%y').date(),
-                        "cash_payment": str_to_bool(first["Cash Payment"]),
-                        "cheque_payment": str_to_bool(first["Cheque Payment"]),
-                        "total_amount": 0
-                    }
-                
-
-                    items_data = [
-                        {
-                            "quantity": row['Qty'],
-                            "description": row['Description'],
-                            "unit_price": row['Unit Price'],
-                            "unit": row['Unit'],
-                            "amount": row['Amount']
-                        }
-                        for row in rows
-                    ]
-
-                    purchase_order = create_bulk_items(
-                        main_model=PurchaseOrder,
-                        child_model=PurchaseItem,
-                        main_data=pr_data,
-                        children_data=items_data,
-                        foreign_key_name='purchase_order'
-                    )
-
-                    total = purchase_order.items.aggregate(total=Sum('amount'))['total'] or 0
-                    purchase_order.total_amount = total
-                    purchase_order.save(update_fields=['total_amount'])
-
-                    PurchaseVendee.objects.create(
-                        purchase_order=purchase_order,
-                        company_name=first["Company Name"],
-                        address=first["Address"],
-                        contact_person=first["Contact Person"],
-                        phone_email=first["Phone/Email"]
-                    )
-
-                    PurchaseProject.objects.create(
-                        purchase_order=purchase_order,
-                        project_name=first["Project Name"],
-                        address=first["Address"],
-                        contact_person=first["Contact Person"],
-                        phone_email=first["Phone/Email"]
-                    )
-
-                    PurchaseAdditionalInformation.objects.create(
-                        purchase_order=purchase_order,
-                        for_delivery=str_to_bool(first.get("For Delivery", False)),
-                        for_pick_up_by=first.get("For pick up by", ""),
-                        for_pick_up_by_text=first.get("For pick up by text", ""),
-                        remarks=first["Remarks"]
-                    )
-
-
-                    created_orders.append(purchase_order)
-                else:
-                    continue
-
-            except Exception as e:
-                failed_imports.append({
-                    "pr_no": pr_no,
-                    "error": str(e)
-                })
-
-        if failed_imports:
-            raise serializers.ValidationError({
-                "message": "Some rows failed to import.",
-                "failures": failed_imports
-            })
-        
-        return created_orders
-
-
+        return purchase_order
 
 
 class ViewPurchaseOrderInTopManagementSerializer(serializers.ModelSerializer):
@@ -708,14 +644,12 @@ class UpdatePurchaseItemsSerializer(serializers.ModelSerializer):
         if attrs["quantity"] is None:
             raise_validation("Quantity cannot be blank")
 
-        if attrs["quantity"] < 0:
-            raise_validation("Quantity must be positive value")
+        validate_positive(attrs["quantity"], "Quantity", message="Quantity must be positive value")
 
         if is_field_empty(attrs["description"]):
             raise_validation("Description cannot be blank")
 
-        if attrs["unit_price"] < 0:
-            raise_validation("Unit price must be positive value")
+        validate_positive(attrs["unit_price"], "Unit price", message="Unit price must be positive value")
 
         if is_field_empty(attrs["unit"]):
             raise_validation("Unit cannot be blank")
@@ -723,8 +657,7 @@ class UpdatePurchaseItemsSerializer(serializers.ModelSerializer):
         if attrs["amount"] is None:
             raise_validation("Amount cannot be blank")
 
-        if attrs["amount"] < 0:
-            raise_validation("Amount must be positive value")
+        validate_positive(attrs["amount"], "Amount", message="Amount must be positive value")
 
         return attrs
 
@@ -738,7 +671,8 @@ class UpdatePurchaseOrderSerializer(serializers.ModelSerializer):
         blank_message="PR No cannot be blank",
         required_message="PR No is required"
     )
-    po_date = serializers.DateField(
+    po_date = RequiredDateField(
+        blank_message="PO Date cannot be blank",
         format='%m/%d/%y', input_formats=['%m/%d/%y'],
         error_messages={
             "blank": "PO Date cannot be blank",
@@ -773,15 +707,6 @@ class UpdatePurchaseOrderSerializer(serializers.ModelSerializer):
         ]
 
 
-    def to_internal_value(self, data):
-
-        po_date = data.get('po_date')
-
-        if po_date in (None, "") or str(po_date).strip() == "":
-            raise_validation("PO Date cannot be blank")
-
-        return super().to_internal_value(data)
-
     def validate(self, attrs):
 
         if is_field_empty(attrs["document_revisions"]):
@@ -800,10 +725,14 @@ class UpdatePurchaseOrderSerializer(serializers.ModelSerializer):
         additional_information_data = validated_data.pop('additional_information')
         items_data = validated_data.pop('items')
 
-        # Updating purchase order
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
-        instance.save()
+        # Update the purchase order and its existing purchase items
+        update_parent_and_children(
+            instance,
+            parent_fields=validated_data,
+            children_data=items_data,
+            children_attr='items',
+            child_lookup_key='purchase_item_id',
+        )
 
         # Updating purchase vendee
         for attr, value in vendee_data.items():
@@ -816,28 +745,11 @@ class UpdatePurchaseOrderSerializer(serializers.ModelSerializer):
             setattr(instance.project, attr, value)
         instance.project.save()
 
-        # Updating purchase additional information 
+        # Updating purchase additional information
         for attr, value in additional_information_data.items():
             setattr(instance.additional_information, attr, value)
         instance.additional_information.save()
 
-
-        # Convert keys to string for comparison
-        existing_items = {str(item.id): item for item in instance.items.all()}
-        # Update existing delivery items
-        for item_data in items_data:
-            item_id = str(item_data.get("purchase_item_id"))
-
-            if item_id and item_id in existing_items:
-                item_instance = existing_items[item_id]
-
-                for attr, value in item_data.items():
-                    setattr(item_instance, attr, value)
-
-                item_instance.save()
-
-        total = instance.items.aggregate(total=Sum('amount'))['total'] or 0
-        instance.total_amount = total
-        instance.save(update_fields=['total_amount'])
+        refresh_total(instance, 'items', total_field='total_amount')
 
         return instance

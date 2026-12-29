@@ -1,4 +1,5 @@
 from django.db import models
+from django.db.models import Q
 from quantumways.models import TimestampModel
 import uuid
 from django.contrib.auth import get_user_model
@@ -16,6 +17,14 @@ class Folder(TimestampModel):
         related_name='subfolders',
         on_delete=models.CASCADE
     )
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["created_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=["owner", "parent", "folder_name"], name="unique_folder_owner_parent_name"),
+        ]
 
     def __str__(self):
         return self.folder_name
@@ -41,7 +50,12 @@ class File(TimestampModel):
     mime_type = models.CharField(max_length=100, null=True)
 
     class Meta:
-        unique_together = ("public_id", "folder")
+        indexes = [
+            models.Index(fields=["created_at"]),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=Q(file_size__gte=0), name="check_file_file_size_nonnegative"),
+        ]
 
     def __str__(self):
         return self.file_name

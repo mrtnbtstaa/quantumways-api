@@ -52,7 +52,12 @@ class BaseCommentView(
         content_type = ContentType.objects.get_for_model(self.model)
 
         if self.request.method == "GET":
-            return Comment.objects.filter(content_type=content_type, object_id=base_obj.id).order_by('created_at')
+            return (
+                Comment.objects
+                .select_related('user', 'user__user_profile')
+                .filter(content_type=content_type, object_id=base_obj.id)
+                .order_by('created_at')
+            )
         
         if self.request.method == "DELETE":
             return Comment.objects.filter(content_type=content_type, object_id=base_obj.id)

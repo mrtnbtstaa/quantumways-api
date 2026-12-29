@@ -1,16 +1,16 @@
 from rest_framework import serializers
 from .models import Supplier, Product, Equipment
-from quantumways.utils import is_field_empty, raise_validation, CustomCharField, CustomDecimalField
+from quantumways.utils import is_field_empty, raise_validation, CustomCharField, CustomDecimalField, make_show_once, validate_positive, RequiredDateField
 from io import BytesIO
 from openpyxl import load_workbook
 from collections import defaultdict
 from datetime import datetime
 from django.db.models import Q
 from .models import EquipmentStatus, EquipmentSnapshot
-from collections import Counter
 from django.db.models import OuterRef, Subquery
 from service_repair_app.models import ServiceRepair
 from django.db import transaction
+from quantumways.import_excel import BaseExcelImportSerializer
 # ---------------------- SUPPLIER -----------------------------
 
 class AddMasterListSupplierSerializer(serializers.ModelSerializer):
@@ -45,69 +45,23 @@ class AddMasterListSupplierSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         return Supplier.objects.create(**validated_data)
     
-class ImportxlsxInMasterListSuppliersSerializer(serializers.Serializer):
+class ImportxlsxInMasterListSuppliersSerializer(BaseExcelImportSerializer):
 
-    excel_file = serializers.FileField()
+    group_key_column = "NO."
+    group_key_label = "no"
 
-    @staticmethod
-    def validate(self, attrs):
-        file = attrs.get("excel_file")
-        if not file.name.endswith('.xlsx'):
-            raise serializers.ValidationError("Only CSV files are allowed.")
-        return attrs
-    
+    def import_row_group(self, no, rows):
 
-    def create(self, validated_data):
+        items_data = [
+            Supplier(
+                no=row.get('NO.'),
+                item=row.get('ITEM')
+            )
+            for row in rows
+            if row.get('NO.') and not Supplier.objects.filter(no=row.get('NO.')).exists()
+        ]
 
-        excel_file = validated_data["excel_file"]
-        wb = load_workbook(filename=BytesIO(excel_file.read()), data_only=True)
-        sheet = wb.active
-
-        grouped_data = defaultdict(list)
-        failed_imports = []
-        created_suppliers = []
-
-
-        headers = [cell.value for cell in sheet[1]]
-
-
-        for rows in sheet.iter_rows(min_row=2, values_only=True):
-            row_dict = dict(zip(headers, rows))
-            no = row_dict.get("NO.")
-            if no:
-                grouped_data[no].append(row_dict)
-
-
-        # Process each group
-        for no, rows in grouped_data.items():
-            try:
-
-                items_data = [
-                    Supplier(
-                        no=row.get('NO.'),
-                        item=row.get('ITEM')
-                    )
-                    for row in rows
-                    if row.get('NO.') and not Supplier.objects.filter(no=row.get('NO.')).exists()
-                ]
-
-                created_items = Supplier.objects.bulk_create(items_data)
-
-                created_suppliers.append(created_items)
-
-            except Exception as e:
-                failed_imports.append({
-                    "no": no,
-                    "error": str(e)
-                })
-
-        if failed_imports:
-            raise serializers.ValidationError({
-                "message": "Some rows failed to import.",
-                "failures": failed_imports
-            })
-        
-        return created_suppliers
+        return Supplier.objects.bulk_create(items_data)
 
 
 class ViewMasterListSupplierSerializer(serializers.ModelSerializer):
@@ -196,8 +150,7 @@ class AddMasterListProductSerializer(serializers.ModelSerializer):
         # if Product.objects.filter(no=attrs["no"]).exists():
         #     raise_validation(f"this No already exists")
 
-        if attrs["price"] < 0:
-            raise_validation("Price must be a positive value")
+        validate_positive(attrs["price"], "Price")
 
         if is_field_empty(attrs["item"]):
             raise_validation("Item cannot be blank")
@@ -259,10 +212,7 @@ class UpdateMasterListProductSerializer(serializers.ModelSerializer):
     
     def validate_price(self, value):
 
-        if value < 0:
-            raise_validation("Price must be a positive value")
-
-        return value
+        return validate_positive(value, "Price")
 
     def validate_item(self, value):
         if is_field_empty(value):
@@ -281,67 +231,25 @@ class UpdateMasterListProductSerializer(serializers.ModelSerializer):
         return instance
     
 
-class ImportxlsxInMasterListProductsSerializer(serializers.Serializer):
+class ImportxlsxInMasterListProductsSerializer(BaseExcelImportSerializer):
 
-    excel_file = serializers.FileField()
+    group_key_column = "NO."
+    group_key_label = "no"
 
-    @staticmethod
-    def validate(self, attrs):
-        file = attrs.get("excel_file")
-        if not file.name.endswith('.xlsx'):
-            raise serializers.ValidationError("Only Excel files are allowed.")
-        return attrs
+    def import_row_group(self, no, rows):
 
-    def create(self, validated_data):
-        excel_file = validated_data["excel_file"]
-        wb = load_workbook(filename=BytesIO(excel_file.read()), data_only=True)
-        sheet = wb.active
+        items_data = [
+            Product(
+                no=row.get('NO.'),
+                item=row.get('ITEM'),
+                price=row.get('PRICE'),
+                unit=row.get('UNIT'),
+            )
+            for row in rows
+            if row.get('NO.') and not Product.objects.filter(no=row.get('NO.')).exists()
+        ]
 
-        grouped_data = defaultdict(list)
-        failed_imports = []
-        created_suppliers = []
-
-
-        headers = [cell.value for cell in sheet[1]]
-
-
-        for rows in sheet.iter_rows(min_row=2, values_only=True):
-            row_dict = dict(zip(headers, rows))
-            no = row_dict.get("NO.")
-            if no:
-                grouped_data[no].append(row_dict)
-
-
-        for no, rows in grouped_data.items():
-            try:
-                items_data = [
-                    Product(
-                        no=row.get('NO.'),
-                        item=row.get('ITEM'),
-                        price=row.get('PRICE'),
-                        unit=row.get('UNIT'),
-                    )
-                    for row in rows
-                    if row.get('NO.') and not Product.objects.filter(no=row.get('NO.')).exists()
-                ]
-
-                created_items = Product.objects.bulk_create(items_data)
-                created_suppliers.append(created_items)
-
-            except Exception as e:
-                failed_imports.append({
-                    "no": no,
-                    "error": str(e)
-                })
-
-        if failed_imports:
-            raise serializers.ValidationError({
-                "message": "Some rows failed to import.",
-                "failures": failed_imports
-            })
-
-        return created_suppliers
-    
+        return Product.objects.bulk_create(items_data)
 
 # ---------------------- PRODUCT -----------------------------
 
@@ -364,12 +272,14 @@ class AddMasterListEquipmentSerializer(serializers.ModelSerializer):
         blank_message="Equipment name cannot be blank",
         required_message="Equipment name is required"
     )
-    last_conduct_of_pm = serializers.DateField(
+    last_conduct_of_pm = RequiredDateField(
+        blank_message="Last conduct of pm cannot be blank",
         error_messages={
             'invalid': "Last conduct of PM must use this format: YYYY-MM-DD"
         },
     )
-    next_pm = serializers.DateField(
+    next_pm = RequiredDateField(
+        blank_message="Next pm cannot be blank",
         input_formats=['%Y-%m'],
         error_messages={
             'invalid': "Next PM must use this format: YYYY-MM"
@@ -385,16 +295,6 @@ class AddMasterListEquipmentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Equipment
         fields = ['equipment_no', 'model_name', 'equipment_name', 'last_conduct_of_pm', 'next_pm', 'remarks']
-
-    def to_internal_value(self, data):
-
-        if data["last_conduct_of_pm"] in (None, "") or data["last_conduct_of_pm"].strip() == "":
-            raise_validation("Last conduct of pm cannot be blank")
-
-        if data["next_pm"] in (None, "") or data["next_pm"].strip() == "":
-            raise_validation("Next pm cannot be blank")
-        
-        return super().to_internal_value(data)
 
     def validate(self, attrs):
 
@@ -482,16 +382,6 @@ class UpdateMasterListEquipmentSerializer(serializers.ModelSerializer):
         model = Equipment
         fields = ['equipment_no', 'model_name', 'equipment_name', 'last_conduct_of_pm', 'next_pm', 'remarks']
 
-    def to_internal_value(self, data):
-
-        if data["last_conduct_of_pm"] in (None, "") or data["last_conduct_of_pm"].strip() == "":
-            raise_validation("Last conduct of pm cannot be blank")
-
-        if data["next_pm"] in (None, "") or data["next_pm"].strip() == "":
-            raise_validation("Next pm cannot be blank")
-        
-        return super().to_internal_value(data)
-
     def validate(self, attrs):
 
         if is_field_empty(attrs["equipment_no"]):
@@ -515,77 +405,28 @@ class UpdateMasterListEquipmentSerializer(serializers.ModelSerializer):
         return instance
     
 
-class ImportxlsxInMasterListEquipmentsSerializer(serializers.Serializer):
+class ImportxlsxInMasterListEquipmentsSerializer(BaseExcelImportSerializer):
 
-    excel_file = serializers.FileField()
+    group_key_column = "#"
+    group_key_label = "no"
 
-    @staticmethod
-    def validate(self, attrs):
-        file = attrs.get("excel_file")
-        if not file.name.endswith('.xlsx'):
-            raise serializers.ValidationError("Only Excel files are allowed.")
-        return attrs
-    
+    def import_row_group(self, no, rows):
 
-    def create(self, validated_data):
+        items_data = [
+            Equipment(
+                no=row.get('#'),
+                equipment_no=row.get('Equipment No.'),
+                model_name=row.get('Model Name'),
+                equipment_name=row.get('Equipment Name'),
+                last_conduct_of_pm=datetime.strptime(row.get('Last Conduct of PM'), '%d-%b-%Y').date(),
+                next_pm=datetime.strptime(row.get('Next PM'), '%B-%Y').date(),
+                remarks=row.get('Remarks')
+            )
+            for row in rows
+            if row.get('#') and not Equipment.objects.filter(no=row.get('#')).exists()
+        ]
 
-        excel_file = validated_data["excel_file"]
-
-        wb = load_workbook(filename=BytesIO(excel_file.read()), data_only=True)
-        sheet = wb.active
-
-        grouped_data = defaultdict(list)
-        failed_imports = []
-        created_equipments = []
-
-
-        headers = [cell.value for cell in sheet[1]]
-
-        for rows in sheet.iter_rows(min_row=2, values_only=True):
-            row_dict = dict(zip(headers, rows))
-            no = row_dict.get("#")
-            if no:
-                grouped_data[no].append(row_dict)
-
-        # Process each group
-        for no, rows in grouped_data.items():
-            try:
-
-
-                items_data = [
-                    Equipment(
-                        no=row.get('#'),
-                        equipment_no=row.get('Equipment No.'),
-                        model_name=row.get('Model Name'),
-                        equipment_name=row.get('Equipment Name'),
-                        last_conduct_of_pm=datetime.strptime(row.get('Last Conduct of PM'), '%d-%b-%Y').date(),
-                        next_pm=datetime.strptime(row.get('Next PM'), '%B-%Y').date(),
-                        remarks=row.get('Remarks')
-                    )
-                    for row in rows
-                    if row.get('#') and not Equipment.objects.filter(no=row.get('#')).exists()
-                ]
-
- 
-
-                created_items = Equipment.objects.bulk_create(items_data)
-
-                created_equipments.append(created_items)
-
-            except Exception as e:
-                failed_imports.append({
-                    "no": no,
-                    "error": str(e)
-                })
-
-        if failed_imports:
-            raise serializers.ValidationError({
-                "message": "Some rows failed to import.",
-                "failures": failed_imports
-            })
-        
-        return created_equipments
-    
+        return Equipment.objects.bulk_create(items_data)
 
 # ---------------------- EQUIPMENT -----------------------------
 class ExistingSupplierMasterListSerializer(serializers.ModelSerializer):
@@ -608,7 +449,6 @@ class ImportxlsxInMasterListEquipmentsV2Serializer(serializers.Serializer):
 
     excel_file = serializers.FileField()
 
-    @staticmethod
     def validate(self, attrs):
         file = attrs.get("excel_file")
         if not file.name.endswith('.xlsx'):
@@ -984,36 +824,8 @@ class ListEquipmentDetailsV2Serializer(serializers.ModelSerializer):
         fields = '__all__'
 
 class ListGroupEquipmentDetailsV2Serializer(serializers.ModelSerializer):
-    
+
     grouped_data = serializers.SerializerMethodField()
-
-    def once_displayed(self, queryset, fields):
-
-        field_counters = {f: Counter() for f in fields}
-        for eq in queryset:
-            for f in fields:
-                value = getattr(eq, f, None)
-
-                if value:
-                    field_counters[f][value] += 1
-
-        # Track which values have been displayed
-        displayed_fields = {f: set() for f in fields}
-
-        def display(field_name, value):
-            if not value:
-                return None
-            counts = field_counters[field_name]
-            displayed = displayed_fields[field_name]
-
-            if counts[value] == 1:  # only appears once in all queryset
-                return value
-            if value not in displayed:
-                displayed.add(value)
-                return value
-            return None  # duplicate after first display
-
-        return display
 
     def get_grouped_data(self, obj):
 
@@ -1035,7 +847,9 @@ class ListGroupEquipmentDetailsV2Serializer(serializers.ModelSerializer):
                 equipment__iexact=selected_equipment.equipment
             )
             .filter(equipment_no__iexact=selected_equipment.equipment_no)
-            .annotate(latest_status=Subquery(latest_status_subquery)).order_by('created_at')
+            .annotate(latest_status=Subquery(latest_status_subquery))
+            .prefetch_related('service_repairs')
+            .order_by('created_at')
         )
 
         fields = [
@@ -1043,17 +857,17 @@ class ListGroupEquipmentDetailsV2Serializer(serializers.ModelSerializer):
             "chasis_no", "model", "date", "sr_no", "repair_no"
         ]
 
-        show_once = self.once_displayed(equipments, fields)
+        show_once = make_show_once(equipments, fields)
         grouped_data = defaultdict(list)
 
         for equipment in equipments:
             is_latest = (equipment.latest_status == equipment.status)
             status_value = equipment.latest_status if is_latest else None
 
-            sr_queryset = equipment.service_repairs.all()
+            sr_list = list(equipment.service_repairs.all())
 
-            if sr_queryset.exists():
-                for sr in sr_queryset:
+            if sr_list:
+                for sr in sr_list:
                     grouped_data[equipment.equipment_no].append({
                         "id": equipment.id,
                         "equipment": show_once("equipment", equipment.equipment),
@@ -1346,7 +1160,6 @@ class ImportxlsxInMasterListEquipmentsV3Serializer(serializers.Serializer):
 
     excel_file = serializers.FileField()
 
-    @staticmethod
     def validate(self, attrs):
         file = attrs.get("excel_file")
         if not file.name.endswith('.xlsx'):

@@ -61,12 +61,7 @@ class PurchaseOrderImportView(BaseImportView):
 
     serializer_class = ImportXlxsInPurchaseOrdersSerializer
 
-    queryset = PurchaseOrder.objects.select_related(
-        'purchase_vendee',
-        'purchase_project',
-        'purchase_additonal_information',
-        'purchase_items'
-    ).all()
+    queryset = PurchaseOrder.objects.all()
 
 
 class PurchaseOrderExportView(BaseExportView):
@@ -96,12 +91,6 @@ class PurchaseOrderExportView(BaseExportView):
     def get_queryset(self, valid_uuids, valid_slugs):
         return (
             PurchaseOrder.objects
-            .select_related(
-                'purchase_vendee',
-                'purchase_project',
-                'purchase_additonal_information',
-                'purchase_items'
-            )
             .annotate(
                 new_cash_payment=Case(
                     When(cash_payment=True, then=Value('Yes')),

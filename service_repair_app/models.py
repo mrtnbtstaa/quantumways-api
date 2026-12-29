@@ -97,6 +97,14 @@ class ServiceRepair(TimestampModel):
         blank=False
     )
 
+    class Meta:
+        indexes = [
+            models.Index(fields=["serial_equipment_number"]),
+            models.Index(fields=["tools_equipment"]),
+            models.Index(fields=["date_completed"]),
+            models.Index(fields=["created_at"]),
+        ]
+
     def __str__(self):
         return self.sr_no
 

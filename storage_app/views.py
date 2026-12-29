@@ -2,6 +2,7 @@ from .models import File, Folder
 from quantumways.base_feature_view import BaseFeatureView
 from quantumways.base_serializer.base_feature_view_set import BaseFeatureViewSet
 from django.http import StreamingHttpResponse
+from django.db.models import Prefetch
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
 import datetime
@@ -26,7 +27,7 @@ logger = logging.getLogger(__name__)
 class FoldersView(BaseFeatureViewSet):
 
     model = Folder
-    select_related_model = ("owner",)
+    select_related_model = ("owner", "owner__user_profile")
 
     serializer_action_classes = {
         "create": CreateFolderSerializers,
@@ -48,15 +49,20 @@ class FoldersView(BaseFeatureViewSet):
 
     def get_queryset(self):
         qs = super().get_queryset()
+        # Folder detail serializes its files; prefetch them with owners resolved
+        if getattr(self, 'action', None) == 'retrieve':
+            qs = qs.prefetch_related(
+                Prefetch('files', queryset=File.objects.select_related('owner', 'owner__user_profile'))
+            )
         if getattr(self, 'action', None) == 'list' and not self.request.query_params.get('search'):
-            return qs.filter(parent__isnull=True)
+            qs = qs.filter(parent__isnull=True)
         return qs
 
 
 class FileViewSet(BaseFeatureViewSet):
 
     model = File
-    select_related_model = ("owner",)
+    select_related_model = ("owner", "owner__user_profile")
 
     serializer_action_classes = {
         "create": FileUploadSerializer,
@@ -79,7 +85,7 @@ class FileViewSet(BaseFeatureViewSet):
 class FileView(BaseFeatureView):
 
     model = File
-    select_related_model = ("owner",)
+    select_related_model = ("owner", "owner__user_profile")
 
     lookup_no_field = "id"
 

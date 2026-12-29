@@ -34,6 +34,12 @@ class User(AbstractUser, TimestampModel):
 
     objects = UserManager()
 
+    class Meta(AbstractUser.Meta):
+        indexes = [
+            models.Index(fields=["created_at"]),
+            models.Index(fields=["last_active"]),
+        ]
+
     def __str__(self):
         return self.email
 
@@ -41,6 +47,11 @@ class UserRole(TimestampModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, unique=True, editable=False)
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='user_role')
     role = models.CharField(max_length=50, choices=Role.CHOICES)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["role"]),
+        ]
 
     def __str__(self):
         return f"{self.user.email} | {self.role}"

@@ -9,15 +9,16 @@ from quantumways.base_serializer.bulk_delete_mixins import BulkDeleteMixin
 from quantumways.base_serializer.custom_messages_response import CustomMessagesResponse
 from quantumways.pagination.main_pagination import CustomPageNumberPagination
 from django.db.models import Q
-from quantumways.throttling.token_bucket_throttle import TokenBucketThrottle
+from quantumways.throttling.method_throttle_mixin import MethodThrottleMixin
 class BaseFeatureViewSet(
+    MethodThrottleMixin,
     SerializerActionByMixin,
     CustomMessagesResponse,
     ActivityLogMixin,
     BulkDeleteMixin,
     viewsets.ModelViewSet
 ):
-    
+
     """
         Base class feature with:
         - CRUD
@@ -49,6 +50,9 @@ class BaseFeatureViewSet(
     prefetch_related_model = None # Use for reverse/many-to-many relations
     select_related_model = None # Use for FK/one-to-one relations
 
+    # Only throttle these write methods with the token bucket
+    throttled_methods = frozenset({"POST", "DELETE", "PUT", "PATCH"})
+
     # Action-specific serializers
     serializer_action_classes = {
         "create": None,
@@ -57,11 +61,6 @@ class BaseFeatureViewSet(
         "update": None,
         "partial_update": None
     }
-
-    def get_throttles(self):
-        if self.request.method in {"POST", "DELETE", "PUT", "PATCH"}:
-            return [TokenBucketThrottle()]
-        return super().get_throttles()
 
     def base_get_queryset(self):
         """

@@ -249,6 +249,9 @@ class SharedValidationTests(SimpleTestCase):
                 self.filters.append(kwargs)
                 return self
 
+            def prefetch_related(self, *args):
+                return self
+
         view = FoldersView()
         view.action = "retrieve"
         view.request = SimpleNamespace(query_params={})

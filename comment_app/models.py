@@ -17,6 +17,12 @@ class Comment(TimestampModel):
 
     message = models.CharField(max_length=500, null=True)
 
+    class Meta:
+        indexes = [
+            models.Index(fields=["content_type", "object_id"]),
+            models.Index(fields=["created_at"]),
+        ]
+
     def __str__(self):
 
         return f"{self.user.email} | {self.message}"

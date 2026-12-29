@@ -54,15 +54,13 @@ class PettyCashView(BaseFeatureView):
     item_to_search = "control_no__icontains"
         
 
-class PurchaseOrderImportView(BaseImportView):
+class PettyCashImportView(BaseImportView):
 
     feature_name = Features.PETTY_CASH
 
     serializer_class = ImportXlsxInPettyCashSerializer
 
-    queryset = PettyCash.objects.select_related(
-        'items',
-    ).all()
+    queryset = PettyCash.objects.all()
 
 
 class PettyCashExportView(BaseExportView):
@@ -92,9 +90,6 @@ class PettyCashExportView(BaseExportView):
     def get_queryset(self, valid_uuids, valid_slugs):
         return (
             PettyCash.objects
-            .select_related(
-                'items'
-            )
             .filter(
                 Q(id__in=valid_uuids) |
                 Q(control_no__in=valid_slugs)

@@ -33,7 +33,7 @@ class AssignUserBasedPermissionsView(
         if not user:
             raise NotFound("No user found")
 
-        return UserFeaturePermission.objects.filter(user=user)
+        return UserFeaturePermission.objects.filter(user=user).select_related('feature')
 
     def post(self, request, *args, **kwargs):
 

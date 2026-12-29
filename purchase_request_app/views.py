@@ -37,7 +37,7 @@ class PurchaseRequestInTopManagementView(BaseFeatureView):
     not_found_message = "No ids_or_no found from purchase requests"
     not_found_search = []
 
-    model_related_prefetch = 'purchase_items'
+    prefetch_related_model = 'purchase_items'
 
     created_activity_type_message = "Record Created"
     created_activity_changes_message = "Created Purchase Request"
@@ -59,7 +59,7 @@ class PurchaseRequestImportView(BaseImportView):
 
     serializer_class = ImportXlslInPurchaseRequestSerializer
 
-    queryset = PurchaseRequest.objects.select_related('purchase_items').all()
+    queryset = PurchaseRequest.objects.all()
 
 
 class PurchaseRequestExportView(BaseExportView):

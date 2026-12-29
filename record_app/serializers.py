@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from .models import Record, RecordItem
-from quantumways.utils import raise_validation, CustomCharField
-from quantumways.services.services import create_bulk_items
+from quantumways.utils import validate_positive, raise_validation, CustomCharField
+from quantumways.services.services import create_bulk_items, update_parent_and_children
 from django.db.models import Sum
 from decimal import Decimal, InvalidOperation
 from django.db import transaction
@@ -107,17 +107,12 @@ class AddRecordItemsSerializer(serializers.ModelSerializer):
 
 
     def validate(self, attrs):
-        
-        if attrs["pr_no"] < 0:
-            raise_validation("Pr no must be a positive value")
-        if attrs["pcv_no"] < 0:
-            raise_validation("Pcv no must be a positive value")
-        if attrs["dr_no"] < 0:
-            raise_validation("Dr no must be a positive value")
-        if attrs["vl"] < 0:
-            raise_validation("Vl no must be a positive value")
-        if attrs["po_no"] < 0:
-            raise_validation("Po no must be a positive value")
+
+        validate_positive(attrs["pr_no"], "Pr no")
+        validate_positive(attrs["pcv_no"], "Pcv no")
+        validate_positive(attrs["dr_no"], "Dr no")
+        validate_positive(attrs["vl"], "Vl no")
+        validate_positive(attrs["po_no"], "Po no")
 
         return attrs
 
@@ -145,10 +140,7 @@ class AddRecordSerializer(serializers.ModelSerializer):
     
     def validate_petty_cash_given(self, value):
 
-        if value < 0:
-            raise_validation("Petty cash given must be a positive value")
-
-        return value
+        return validate_positive(value, "Petty cash given")
 
 
     def create(self, validated_data):
@@ -363,17 +355,12 @@ class UpdateRecordItemsSerializer(serializers.ModelSerializer):
 
 
     def validate(self, attrs):
-        
-        if attrs["pr_no"] < 0:
-            raise_validation("Pr no must be a positive value")
-        if attrs["pcv_no"] < 0:
-            raise_validation("Pcv no must be a positive value")
-        if attrs["dr_no"] < 0:
-            raise_validation("Dr no must be a positive value")
-        if attrs["vl"] < 0:
-            raise_validation("Vl no must be a positive value")
-        if attrs["po_no"] < 0:
-            raise_validation("Po no must be a positive value")
+
+        validate_positive(attrs["pr_no"], "Pr no")
+        validate_positive(attrs["pcv_no"], "Pcv no")
+        validate_positive(attrs["dr_no"], "Dr no")
+        validate_positive(attrs["vl"], "Vl no")
+        validate_positive(attrs["po_no"], "Po no")
 
         return attrs
 
@@ -401,35 +388,21 @@ class UpdateRecordsSerializer(serializers.ModelSerializer):
     
     def validate_petty_cash_given(self, value):
 
-        if value < 0:
-            raise_validation("Petty cash given must be a positive value")
-        return value
+        return validate_positive(value, "Petty cash given")
 
-    def update(self, instance, validated_data): 
+    def update(self, instance, validated_data):
 
         # Extract the nested data items
         items_data = validated_data.pop('items')
 
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
-        instance.save()
+        update_parent_and_children(
+            instance,
+            parent_fields=validated_data,
+            children_data=items_data,
+            children_attr='items',
+            child_lookup_key='record_item_id',
+        )
 
-
-        # Convert keys to string for comparison
-        existing_items = {str(item.id): item for item in instance.items.all()}
-        # Update existing delivery items
-        for item_data in items_data:
-            item_id = str(item_data.get("record_item_id"))
-
-            if item_id and item_id in existing_items:
-                item_instance = existing_items[item_id]
-
-                for attr, value in item_data.items():
-                    setattr(item_instance, attr, value)
-
-                item_instance.save()
-
-    
         total_amount_per_person = instance.items.aggregate(total=Sum('supplier_receipt_amount'))['total'] or 0
         instance.amount_site_per_person = total_amount_per_person
 
@@ -440,103 +413,4 @@ class UpdateRecordsSerializer(serializers.ModelSerializer):
         instance.save(update_fields=['amount_site_per_person', 'amount_refunded'])
 
         return instance
-    
 
-# class ImportXlslInRecordsSerializer(serializers.Serializer):
-
-#     excel_file = serializers.FileField()
-
-#     def validate(self, attrs):
-#         file = attrs.get("excel_file")
-#         if not file.name.endswith('.xlsx'):
-#             raise serializers.ValidationError("Only Excel files are allowed.")
-#         return attrs
-
-#     def create(self, validated_data):
-
-#         excel_file = validated_data["excel_file"]
-#         wb = load_workbook(filename=BytesIO(excel_file.read()), data_only=True)
-#         sheet = wb.active
-
-#         # Extract the headers
-#         headers = [cell.value for cell in sheet[1]]
-
-#         grouped_data = defaultdict(list)
-#         failed_imports = []
-#         created_records = []
-
-
-#         for row in sheet.iter_rows(min_row=2, values_only=True):
-#             row_dict = dict(zip(headers, row))
-#             pr_no = row_dict.get("PR No")
-#             if pr_no:
-#                 grouped_data[pr_no].append(row_dict)
-
-
-#         # Process each group
-#         for pr_no, rows in grouped_data.items():
-
-#             try:
-
-#                 first = rows[0]
-
-#                 if not Record.objects.filter(pr_no=first["PR No"]).exists():
-
-#                     record_data = {
-#                         "date": first["Date"],
-#                         "amount_site_per_person": first["AMOUNT/SITE. PER person"],
-#                         "petty_cash_given": first["PETTY CASH GIVEN"],
-#                         "amount_refunded": first["AMOUNT REFUNDED"]
-#                     }
-
-#                     items_data = [
-#                         {
-#                             "pr_no": row["PR NO"],
-#                             "pcv_no": row['PCV NO'],
-#                             "dr_no": row['DR NO'],
-#                             "vl": row['VL'],
-#                             "po_no": row['PO NO'],
-#                             "project_site": row['PROJECT SITE'],
-#                             "person_in_charge": row['PERSON IN CHARGE'],
-#                             "equipment": row['EQUIPMENT'],
-#                             "supplier": row['SUPPLIER'],
-#                             "type_of_receipt": row['TYPE OF RECEIPT'],
-#                             "invoice_receipt_no": row['INVOICE/RECEIPT NO'],
-#                             "receipt_issued_to": row['RECEIPT ISSUED TO'],
-#                             "qty": row['QTY'],
-#                             "unit": row['UNIT'],
-#                             "product_name": row['PRODUCT NAME'],
-#                             "item_price": row['ITEM PRICE'],
-#                             "item_unit": row['ITEM UNIT'],
-#                             "total_amount": row['TOTAL AMOUNT'],
-#                             "supplier_receipt_amount": row['SUPPLIER RECEIPT AMOUNT'],
-#                         }
-#                     for row in rows
-#                     ]
-
-#                     records = create_bulk_items(
-#                         main_model=Record,
-#                         child_model=RecordItem,
-#                         main_data=record_data,
-#                         children_data=items_data,
-#                         foreign_key_name='record'
-#                     )
-
-#                     created_records.append(records)
-#                 else:
-#                     continue
-
-
-#             except Exception as e:
-#                 failed_imports.append({
-#                     "pr_no": pr_no,
-#                     "error": str(e)
-#                 })
-
-#         if failed_imports:
-#             raise serializers.ValidationError({
-#                 "message": "Some rows failed to import.",
-#                 "failures": failed_imports
-#             })
-            
-#         return created_records

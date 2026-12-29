@@ -2,7 +2,7 @@ from rest_framework import mixins, generics, status
 from rest_framework.permissions import IsAuthenticated
 from quantumways.utils import extract_first_error_message, response_message_utils
 from django.shortcuts import get_object_or_404
-from quantumways.throttling.token_bucket_throttle import TokenBucketThrottle
+from quantumways.throttling.method_throttle_mixin import MethodThrottleMixin
 import uuid
 from django.http import Http404
 from django.db.models import Q
@@ -10,6 +10,7 @@ from quantumways.create_activity_log import create_activity_log
 from .pagination.main_pagination import CustomPageNumberPagination
 
 class BaseFeatureView(
+    MethodThrottleMixin,
     mixins.CreateModelMixin,
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
@@ -17,7 +18,7 @@ class BaseFeatureView(
     mixins.DestroyModelMixin,
     generics.GenericAPIView
 ):
-   
+
     feature_name = None # Name of the feature for permission checking (used with custom permissions)
 
     permission_classes = [IsAuthenticated] # List of permission classes that control access to this view
@@ -35,7 +36,7 @@ class BaseFeatureView(
 
     model = None # The model associated with the view
 
-    
+
     create_serializer_class = None # Serializer class used when creating a new instance (POST requests)
 
     list_serializer_class = None # Serializer class used when listing multiple instances (GET list)
@@ -77,12 +78,6 @@ class BaseFeatureView(
     prefetch_related_model = None
 
     select_related_model = None
-
-    # Only apply throttle to specific method "POST"
-    def get_throttles(self):
-        if self.request.method == "POST":
-            return [TokenBucketThrottle()]
-        return super().get_throttles()
 
     def base_get_queryset(self):
         return self.model.objects
@@ -402,29 +397,25 @@ class BaseFeatureView(
             # Single delete
             if purchase_id is not None:
 
-                purchase_to_delete = self.get_queryset()
+                purchase_to_delete = self.get_queryset().first()
 
-                if not purchase_to_delete.exists():
+                if purchase_to_delete is None:
                     return response_message_utils(
                         message=self.not_found_message,
                         status_code=status.HTTP_404_NOT_FOUND
                     )
-                
+
                 if self.unique_control_no:
-                    unique_no = getattr(purchase_to_delete.first(), self.unique_control_no)
+                    unique_no = getattr(purchase_to_delete, self.unique_control_no)
                     create_activity_log(
                         request=request,
                         activity_type=self.delete_activity_type_message,
-                        content_object=purchase_to_delete.first(),
+                        content_object=purchase_to_delete,
                         unique_no=unique_no,
                         changes=f"{self.delete_activity_changes_message} #{unique_no}"
                     )
-                
-      
 
-                self.perform_destroy(purchase_to_delete.first())
-
-                
+                self.perform_destroy(purchase_to_delete)
 
                 return response_message_utils(
                     message=self.success_single_delete_message,

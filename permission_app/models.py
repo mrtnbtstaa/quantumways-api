@@ -6,7 +6,7 @@ import uuid
 class Feature(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    feature_name = models.CharField(max_length=50, null=True)
+    feature_name = models.CharField(max_length=50, null=True, unique=True)
 
     def __str__(self):
         return self.feature_name
@@ -25,7 +25,9 @@ class UserFeaturePermission(models.Model):
     can_delete = models.BooleanField(default=False)
 
     class Meta:
-        unique_together = ('user', 'feature')
+        constraints = [
+            models.UniqueConstraint(fields=["user", "feature"], name="unique_userfeaturepermission_user_feature"),
+        ]
 
     def __str__(self):
         return f"{self.user.email} | {self.feature.feature_name}"

@@ -1,5 +1,7 @@
 from django.db import models
+from django.db.models import Q
 from quantumways.models import TimestampModel
+from quantumways.utils import next_sequential_number
 import uuid
 
 class VoucherLiquidation(TimestampModel):
@@ -18,6 +20,18 @@ class VoucherLiquidation(TimestampModel):
     excess_actual_expense_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True)
     remarks = models.CharField(max_length=50, null=True)
 
+    class Meta:
+        indexes = [
+            models.Index(fields=["created_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=["voucher_no"], name="unique_voucherliquidation_voucher_no"),
+            models.CheckConstraint(
+                condition=Q(voucher_amount__gte=0) & Q(total__gte=0) & Q(net_settlement__gte=0),
+                name="check_voucherliquidation_amounts_nonnegative",
+            ),
+        ]
+
     def __str__(self):
         return (
             str(self.id)
@@ -28,21 +42,8 @@ class VoucherLiquidation(TimestampModel):
     def save(self, *args, **kwargs):
         # Only save the latest control no if self control no is None
         if self.voucher_no in (None, ""):
-            voucher_nos = VoucherLiquidation.objects.exclude(voucher_no__isnull=True).exclude(voucher_no="").values_list("voucher_no", flat=True)
-
-            # Filter only numeric control numbers
-            numeric_voucher_nos = []
-            for c in voucher_nos:
-                try:
-                    numeric_voucher_nos.append(int(c))
-                except ValueError:
-                    continue
-
-            # Determine the next number
-            next_voucher_no = max(numeric_voucher_nos, default=0) + 1
-            
-            # Format it to always start with "00"
-            self.voucher_no = f"000{next_voucher_no}"
+            # Format it to always start with "000"
+            self.voucher_no = f"000{next_sequential_number(VoucherLiquidation, 'voucher_no')}"
 
         super().save(*args, **kwargs)
 
@@ -54,6 +55,11 @@ class VoucherExpense(TimestampModel):
     date = models.DateField(null=True)
     particulars = models.CharField(max_length=50, null=True)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(amount__gte=0), name="check_voucherexpense_amount_nonnegative"),
+        ]
 
     def __str__(self):
         return (

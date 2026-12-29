@@ -78,7 +78,7 @@ class AssignUserFeaturePermissionsSerializer(serializers.Serializer):
     permissions = UserFeaturePermissionSerializer(many=True)
 
     def create(self, validated_data):
-        
+
         user = self.context.get('user', None)
 
         if is_field_empty(user):
@@ -90,13 +90,25 @@ class AssignUserFeaturePermissionsSerializer(serializers.Serializer):
 
         permissions_data = validated_data.get('permissions', [])
 
+        # Resolve all features in one query instead of one get_or_create per permission
+        feature_by_name = {
+            feature.feature_name: feature
+            for feature in Feature.objects.filter(
+                feature_name__in=[perm['feature_name'] for perm in permissions_data]
+            )
+        }
+
         for perm in permissions_data:
 
             feature_name = perm.pop('feature_name')
 
             current_feature_names.append(feature_name.lower())
-            # Get or create the feature record
-            feature, _ = Feature.objects.get_or_create(feature_name=feature_name)
+
+            feature = feature_by_name.get(feature_name)
+
+            if feature is None:
+                feature, _ = Feature.objects.get_or_create(feature_name=feature_name)
+                feature_by_name[feature_name] = feature
 
             # Update or create user-feature permission
             permission, _ = UserFeaturePermission.objects.update_or_create(
@@ -107,7 +119,7 @@ class AssignUserFeaturePermissionsSerializer(serializers.Serializer):
             created_permissions.append(permission)
 
         # Delete the old permissions
-        UserFeaturePermission.objects.select_related('user_permissions').filter(
+        UserFeaturePermission.objects.filter(
             user=user,
         ).exclude(
             feature__feature_name__in=current_feature_names

@@ -21,6 +21,9 @@ class ServiceRepairViews(BaseFeatureViewSet):
 
     model = ServiceRepair
 
+    select_related_model = ('equipment_log',)
+    prefetch_related_model = ('materials',)
+
     serializer_action_classes = {
         "create": CreateServiceRepairSerializer,
         "list": ListServiceRepairSerializer,
@@ -110,6 +113,8 @@ class ServiceRepairExportView(generics.ListAPIView):
 
         services = (
             ServiceRepair.objects
+            .select_related('equipment_log')
+            .prefetch_related('materials')
             .order_by('created_at')
             .filter(serial_equipment_number__in=serial_equipment_nos)
         )
@@ -227,27 +232,3 @@ class ServiceREpairImportView(BaseImportView):
 
     queryset = ServiceRepair.objects.all()
     error_message = "Something went wrong"
-
-    def post(self, request, *args, **kwargs):
-
-
-        if 'multipart/form-data' in self.request.content_type:
-
-            serializer = self.get_serializer(data=request.data)
-
-            if serializer.is_valid():
-                self.perform_create(serializer)
-                return response_message_utils(
-                    message="Successfully imported the excel",
-                    status_code=status.HTTP_200_OK
-                )
-
-            return response_message_utils(
-                message=extract_first_error_message(serializer.errors),
-                status_code=status.HTTP_400_BAD_REQUEST
-            )
-        else:
-            return response_message_utils(
-                message="Unsupported content type",
-                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE
-            )

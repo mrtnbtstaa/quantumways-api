@@ -1,5 +1,7 @@
 from django.db import models
+from django.db.models import Q
 from quantumways.models import TimestampModel
+from quantumways.utils import next_sequential_number
 import uuid
 
 class PurchaseOrder(TimestampModel):
@@ -13,31 +15,24 @@ class PurchaseOrder(TimestampModel):
     total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     po_date = models.DateField(null=True, blank=True)
 
+    class Meta:
+        indexes = [
+            models.Index(fields=["created_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=["po_control_no"], name="unique_purchaseorder_po_control_no"),
+            models.UniqueConstraint(fields=["pr_no"], name="unique_purchaseorder_pr_no"),
+            models.CheckConstraint(condition=Q(total_amount__gte=0), name="check_purchaseorder_total_amount_nonnegative"),
+        ]
+
     def __str__(self):
         return f"Purchase number: {self.pr_no}" if self.po_control_no in (None, "") else f"Purchase control number: {self.po_control_no}"
     
     def save(self, *args, **kwargs):
         # Only save the latest control no if self control no is None
         if self.po_control_no in (None, ""):
-            po_control_nos = PurchaseOrder.objects.exclude(po_control_no__isnull=True).values_list("po_control_no", flat=True)
-            # Filter only numeric po control numbers
-            numeric_po_control_nos = []
-            for c in po_control_nos:
-                try:
-                    if c.startswith("F-"):
-                        number_part = c[2:] # Strip 'F-' Prefix
-                        if number_part.isdigit():
-                            numeric_po_control_nos.append(int(number_part))
-                except ValueError:
-                    continue
-            
-
-
-            # Determine the next number
-            next_po_control_no = max(numeric_po_control_nos, default=0) + 1
-            
             # Always prefix with "F-00" + number (F-001, F-0010)
-            self.po_control_no = f"F-00{next_po_control_no}"
+            self.po_control_no = f"F-00{next_sequential_number(PurchaseOrder, 'po_control_no', strip_prefix='F-')}"
 
         super().save(*args, **kwargs)
 
@@ -82,6 +77,14 @@ class PurchaseItem(TimestampModel):
     unit_price = models.DecimalField(max_digits=10, decimal_places=2)
     unit = models.CharField(max_length=100)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(quantity__gte=1) & Q(unit_price__gte=0) & Q(amount__gte=0),
+                name="check_purchaseorder_item_amounts_positive",
+            ),
+        ]
 
     def __str__(self):
         return f"Purchase number: {self.purchase_order.pr_no}" if self.purchase_order.po_control_no in (None, "") else f"Purchase control number: {self.purchase_order.po_control_no}"

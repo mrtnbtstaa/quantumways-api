@@ -1,10 +1,10 @@
 from django.urls import path
-from .views import PettyCashView, PurchaseOrderImportView, PettyCashExportView, CommentView
+from .views import PettyCashView, PettyCashImportView, PettyCashExportView, CommentView
 
 urlpatterns = [
 
     # Import/Export actions
-    path('v1/petty-cash/import/', PurchaseOrderImportView.as_view(), name='petty_cash_import'),
+    path('v1/petty-cash/import/', PettyCashImportView.as_view(), name='petty_cash_import'),
     path('v1/petty-cash/export/', PettyCashExportView.as_view(), name='petty_cash_export'),
 
     # List & Create Comments for PurchaseRequest

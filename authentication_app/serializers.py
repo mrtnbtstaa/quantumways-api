@@ -21,7 +21,8 @@ from quantumways.utils import (
     generate_password,
     send_password_to_email,
     is_valid_contact_number,
-    is_valid_input_str
+    is_valid_input_str,
+    RequiredDateField
 )
 
 class CustomTokenRefreshSerializer(TokenRefreshSerializer):
@@ -72,6 +73,9 @@ class CustomLoginObtainPairSerializer(TokenObtainPairSerializer):
 
         if user is None:
             raise_validation("Invalid credentials")
+
+        # Re-fetch with related objects so the role/profile reads below don't query per relation
+        user = User.objects.select_related('user_role', 'user_profile').get(pk=user.pk)
 
         allowed_roles = Role.ROLES
 
@@ -225,13 +229,11 @@ class AddAccountAndViewInAdminSerializer(serializers.Serializer):
         blank_message="Address cannot be blank",
         required_message="Address is required",
     )
-    birth_date = serializers.DateField(input_formats=['%m/%d/%Y'])
+    birth_date = RequiredDateField(
+        blank_message="Birth date cannot be blank",
+        input_formats=['%m/%d/%Y']
+    )
     picture = serializers.ImageField(required=False)
-
-    def to_internal_value(self, data):
-        if data["birth_date"] in (None, "") or data["birth_date"].strip() == "":
-            raise_validation("Birth date cannot be blank")
-        return super().to_internal_value(data)
 
     def validate(self, attrs):
         
@@ -336,7 +338,7 @@ class UsersListSerializer(serializers.Serializer):
     email = serializers.CharField()
     firstname = serializers.CharField(source='first_name')
     lastname = serializers.CharField(source='last_name')
-    role = serializers.CharField(source='user_role__role')
+    role = serializers.CharField(source='user_role.role')
     is_active = serializers.BooleanField(source='is_user_active')
     date_created = serializers.DateTimeField(source='date_joined')
     last_active = serializers.DateTimeField()
@@ -348,15 +350,17 @@ class UsersListSerializer(serializers.Serializer):
 
         data = super().to_representation(instance)
 
-        user_profile = UserProfile.objects.get(user_id=instance.get('id'))
+        # user_profile is already selected via select_related in the view queryset,
+        # so this access does not hit the database.
+        user_profile = getattr(instance, 'user_profile', None)
 
         picture = None
 
-        if user_profile and user_profile.picture:
-            picture = request.build_absolute_uri(user_profile.picture.url)
-        else:
+        try:
+            if user_profile and user_profile.picture:
+                picture = request.build_absolute_uri(user_profile.picture.url)
+        except ObjectDoesNotExist:
             picture = None
-        
 
         data["profile_image"] = picture
 
@@ -382,8 +386,8 @@ class UsersDetailsSerializer(serializers.Serializer):
     email = serializers.CharField()
     firstname = serializers.CharField(source='first_name')
     lastname = serializers.CharField(source='last_name')
-    role = serializers.CharField(source='user_role__role')
-    # picture = serializers.ImageField(source='user_profile__picture')
+    role = serializers.CharField(source='user_role.role')
+    # picture = serializers.ImageField(source='user_profile.picture')
     # is_active = serializers.BooleanField(source='is_user_active')
     # date_created = serializers.DateTimeField(source='date_joined')
     # last_active = serializers.DateTimeField()
@@ -394,35 +398,38 @@ class UsersDetailsSerializer(serializers.Serializer):
         request = self.context.get('request')
         data = super().to_representation(instance)
 
+        # All reverse one-to-one relations are already selected via select_related
+        # in the view queryset, so these accesses do not hit the database.
         picture = None
 
         try:
-            user_profile = UserProfile.objects.get(user_id=instance.get('id'))
-            picture = request.build_absolute_uri(user_profile.picture.url)
-        except UserProfile.DoesNotExist:
+            user_profile = instance.user_profile
+            if user_profile and user_profile.picture:
+                picture = request.build_absolute_uri(user_profile.picture.url)
+        except ObjectDoesNotExist:
             picture = None
 
         try:
-            user_information = UserInformation.objects.get(user=instance.get('id'))
+            user_information = instance.user_information
             data["address"] = user_information.address
             data["contact_number"] = user_information.contact_number
             data["birthdate"] = user_information.birth_date
-        except UserInformation.DoesNotExist:
+        except ObjectDoesNotExist:
             data["address"] = None
             data["contact_number"] = None
             data["birthdate"] = None
-        
- 
-        
+
+
+
         data["profile_image"] = picture
 
         try:
-            emergency_information = UserEmergencyInformation.objects.get(user=instance.get('id'))
+            emergency_information = instance.user_emergency_information
             data["emergency_information"] = {
                 "contact_number": emergency_information.contact_number,
                 "name": emergency_information.name,
             }
-        except UserEmergencyInformation.DoesNotExist:
+        except ObjectDoesNotExist:
             data["emergency_information"] = {
                 "contact_number": None,
                 "name": None,
@@ -507,28 +514,30 @@ class UsersViewInformationInAdminSerializer(serializers.Serializer):
     first_name = serializers.CharField()
     last_name = serializers.CharField()
     email = serializers.CharField()
-    contact_number = serializers.CharField(source='user_information__contact_number')
-    address = serializers.CharField(source='user_information__address')
-    name = serializers.CharField(source='user_emergency_information__name')
-    emergency_contact_number = serializers.CharField(source='user_emergency_information__contact_number')
+    contact_number = serializers.CharField(source='user_information.contact_number')
+    address = serializers.CharField(source='user_information.address')
+    name = serializers.CharField(source='user_emergency_information.name')
+    emergency_contact_number = serializers.CharField(source='user_emergency_information.contact_number')
 
     def to_representation(self, instance):
-        
+
         # Get the request object from the serializer context
         request = self.context.get('request')
 
         data = super().to_representation(instance)
 
-        user_profile = UserProfile.objects.get(user_id=instance.get('id'))
-
+        # user_profile is already selected via select_related in the view queryset,
+        # so this access does not hit the database.
         picture = None
 
-        if user_profile and user_profile.picture:
-            picture = user_profile.picture.url
-        else:
+        try:
+            user_profile = instance.user_profile
+            if user_profile and user_profile.picture:
+                picture = user_profile.picture.url
+        except ObjectDoesNotExist:
             picture = None
 
-        data["profile_image"] = request.build_absolute_uri(picture)
+        data["profile_image"] = request.build_absolute_uri(picture) if picture else None
 
         data["emergency_info"] = {
             "name": data.pop('name'),

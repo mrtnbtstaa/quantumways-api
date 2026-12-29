@@ -1,4 +1,5 @@
 from django.db import models
+from django.db.models import Q
 from quantumways.models import TimestampModel
 import uuid
 
@@ -9,6 +10,11 @@ class Record(TimestampModel):
     amount_site_per_person = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     petty_cash_given = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     amount_refunded = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(petty_cash_given__gte=0), name="check_record_petty_cash_given_nonnegative"),
+        ]
 
     def __str__(self):
         return str(self.id)
@@ -37,6 +43,17 @@ class RecordItem(TimestampModel):
     item_unit = models.CharField(max_length=50, null=True, blank=True)
     total_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     supplier_receipt_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(pr_no__gte=0) & Q(pcv_no__gte=0) & Q(dr_no__gte=0) & Q(vl__gte=0) & Q(po_no__gte=0)
+                    & Q(qty__gte=0) & Q(item_price__gte=0) & Q(total_amount__gte=0) & Q(supplier_receipt_amount__gte=0)
+                ),
+                name="check_recorditem_amounts_nonnegative",
+            ),
+        ]
 
     def __str__(self):
         return self.product_name

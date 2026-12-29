@@ -1,10 +1,8 @@
-from rest_framework import generics, status, mixins
+from rest_framework import status, mixins, generics
 from quantumways.utils import response_message_utils
 from rest_framework.permissions import IsAuthenticated
 from .models import ActivityLog
-from rest_framework.permissions import IsAuthenticated
 from quantumways.permissions import AllRoles
-from rest_framework import generics, mixins
 from django.db.models import Q
 from .serializers import (
     ViewActivityLogSerializer
@@ -22,7 +20,9 @@ class ActivityLogView(
     lookup_url_kwarg = 'activity_log_id'
 
     def base_get_queryset(self):
-        return ActivityLog.objects
+        return ActivityLog.objects.select_related(
+            'users', 'users__user_role', 'content_type'
+        )
 
     def get_queryset(self):
 
@@ -65,35 +65,39 @@ class ActivityLogView(
 
         else:
 
-            if not self.get_queryset().exists():
+            paginator = self.pagination_class()
+
+            paginated_data = paginator.paginate_queryset(self.get_queryset(), request)
+
+            if not paginated_data:
                 return response_message_utils(
                     message="No activity logs found",
                     status_code=status.HTTP_404_NOT_FOUND
                 )
 
-            serializer = self.list(self.get_queryset())
+            serializer = self.get_serializer(paginated_data, many=True)
+
+            paginated_response = paginator.get_paginated_response(serializer.data)
 
             return response_message_utils(
                 message="Found activity logs",
-                data=serializer.data,
+                data=paginated_response.data,
                 status_code=status.HTTP_200_OK
             )
-
-
 
 
     def delete(self, request, *args, **kwargs):
 
 
-        delete_activity_log = self.get_queryset()
+        delete_activity_log = self.get_queryset().first()
 
-        if not delete_activity_log.exists():
+        if delete_activity_log is None:
             return response_message_utils(
                 message="No id found from activity logs",
                 status_code=status.HTTP_404_NOT_FOUND
             )
 
-        self.perform_destroy(delete_activity_log.first())
+        self.perform_destroy(delete_activity_log)
 
         return response_message_utils(
             message="Successfully delete",

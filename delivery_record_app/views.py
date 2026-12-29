@@ -60,7 +60,7 @@ class DeliveryRecordImportView(BaseImportView):
 
     serializer_class = ImportXlsxInDeliveryRecordSerializer
 
-    queryset = DeliveryRecord.objects.select_related('items').all()
+    queryset = DeliveryRecord.objects.all()
         
 
 class DeliveryRecordExportView(BaseExportView):

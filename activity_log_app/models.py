@@ -21,6 +21,11 @@ class ActivityLog(TimestampModel):
 
     unique_no = models.CharField(max_length=500, null=True, blank=True)
 
+    class Meta:
+        indexes = [
+            models.Index(fields=["created_at"]),
+        ]
+
     def __str__(self):
         return self.changes
 

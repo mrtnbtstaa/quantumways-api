@@ -3,7 +3,7 @@ from datetime import datetime
 from io import BytesIO
 from openpyxl import load_workbook
 from rest_framework import serializers
-from quantumways.utils import raise_validation
+from quantumways.utils import raise_validation, validate_positive
 from .models import ServiceRepair, EquipmentLog, Material, ServiceChoices
 from django.db import transaction
 from quantumways.services.services import create_bulk_items
@@ -123,9 +123,7 @@ class CreateMaterialSerializer(serializers.ModelSerializer):
 
 
     def validate_quantity(self, value):
-        if value < 0:
-            raise_validation("Quantity must be a positive value")
-        return value
+        return validate_positive(value, "Quantity")
 
 
 class CreateServiceRepairSerializer(serializers.ModelSerializer):   
@@ -533,9 +531,7 @@ class UpdateMaterialSerializer(serializers.ModelSerializer):
 
 
     def validate_quantity(self, value):
-        if value < 0:
-            raise_validation("Quantity must be a positive value")
-        return value
+        return validate_positive(value, "Quantity")
 
 
 class ExistingServiceEquipmentSerializer(serializers.ModelSerializer):
@@ -737,7 +733,6 @@ class ImportxlsxInServiceRepairSerializer(serializers.Serializer):
 
     excel_file = serializers.FileField()
 
-    @staticmethod
     def validate(self, attrs):
         file = attrs.get("excel_file")
         if not file.name.endswith('.xlsx'):

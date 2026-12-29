@@ -4,12 +4,15 @@ from quantumways.utils import response_message_utils, format_list_field, parse_c
 from quantumways.permissions import  AllRoles
 from rest_framework.permissions import IsAuthenticated
 from .models import Supplier, Product, Equipment, EquipmentSnapshot, EquipmentStatus
+from service_repair_app.models import ServiceRepair
+from django.db.models import Prefetch, Q
+from functools import reduce
 from datetime import date, datetime
 from quantumways.export_to_excel import export_to_excel
 from quantumways.base_feature_view import BaseFeatureView
 from quantumways.base_import_view import BaseImportView
 from quantumways.base_serializer.base_feature_view_set import BaseFeatureViewSet
-from collections import Counter, OrderedDict
+from collections import OrderedDict
 from quantumways.utils import extract_first_error_message
 from rest_framework.decorators import action
 
@@ -171,7 +174,7 @@ class MasterListProductsImportView(BaseImportView):
 
     serializer_class = ImportxlsxInMasterListProductsSerializer
 
-    queryset = Supplier.objects.all()
+    queryset = Product.objects.all()
 
 
 class MasterListProductsExportView(generics.CreateAPIView):
@@ -405,36 +408,6 @@ class MasterListEquipmentV2ExportView(generics.ListAPIView):
     permission_classes = [IsAuthenticated, AllRoles]
     error_message = "Something went wrong while exporting your excel"
 
-    def once_displayed(self, queryset, fields):
-
-        field_counters = {f: Counter() for f in fields}
-
-        for eq in queryset:
-            for f in fields:
-                value = getattr(eq, f, None)
-
-                if value:
-                    field_counters[f][value] += 1
-
-        # Track which values have been displayed
-        displayed_fields = {f: set() for f in fields}
-
-
-        def display(field_name, value):
-            if not value:
-                return None
-            counts = field_counters[field_name]
-            displayed = displayed_fields[field_name]
-
-            if counts[value] == 1:  # only appears once in all queryset
-                return value
-            if value not in displayed:
-                displayed.add(value)
-                return value
-            return None  # duplicate after first display
-
-        return display
-
     def post(self, request, *args, **kwargs):
         equipment_nos = self.request.data.get('equipment_nos')
 
@@ -483,7 +456,15 @@ class MasterListEquipmentV2ExportView(generics.ListAPIView):
 
         raw_rows = []
 
-        original_equipment = equipment.order_by('equipment').filter(is_created_equipment=True)
+        original_equipment = equipment.order_by('equipment').filter(is_created_equipment=True).prefetch_related(
+            Prefetch(
+                'service_repairs',
+                queryset=ServiceRepair.objects.select_related('equipment_log').prefetch_related('materials'),
+            )
+        )
+
+        # One query instead of an .exists() per equipment
+        existing_snapshot_equipment = set(EquipmentSnapshot.objects.values_list('equipment', flat=True))
 
         snapshots = []
         # Iterate over the original equipments
@@ -495,8 +476,9 @@ class MasterListEquipmentV2ExportView(generics.ListAPIView):
             # service_rendered_value = ",".join(s for s in orig_eq.service_rendered.upper()) if isinstance(orig_eq.service_rendered, list) else None
             service_rendered_value = format_list_field(orig_eq.service_rendered) if orig_eq.service_rendered else "N/A"
 
-            if orig_eq.service_repairs.first():
-                sr = getattr(orig_eq, 'service_repairs', None).first()
+            sr = orig_eq.service_repairs.first()
+
+            if sr:
                 equipment_log = getattr(sr, 'equipment_log', None)
 
                 works_service_done_value = parse_char_list_string(equipment_log.works_service_done)
@@ -573,7 +555,7 @@ class MasterListEquipmentV2ExportView(generics.ListAPIView):
                 problems_snapshot = []
 
             # Save the original equipment to the EquipmentSnapshot
-            if not EquipmentSnapshot.objects.filter(equipment=str(orig_eq.equipment).upper()).exists():
+            if str(orig_eq.equipment).upper() not in existing_snapshot_equipment:
                 snapshots.append(EquipmentSnapshot(
                     equipment=orig_eq.equipment.upper() if orig_eq.equipment else None,
                     service_rendered=service_rendered_snapshot,
@@ -589,20 +571,24 @@ class MasterListEquipmentV2ExportView(generics.ListAPIView):
 
         EquipmentSnapshot.objects.bulk_create(snapshots)
 
-        # Collect only the unique service repair records
-        service_repairs_unique = {}
+        # Collect only the unique service repair records in a single query
+        equipment_ids = list(equipment.filter(is_created_equipment=False).values_list('id', flat=True))
 
-        for eq in equipment.filter(is_created_equipment=False):
-            # Store the key where key is the repair's primary key
-            for repair in eq.service_repairs.order_by('created_at').all():
-                service_repairs_unique[repair.pk] = repair
-
-        # Convert unique repair objects back to a list
-        service_repairs_queryset = list(service_repairs_unique.values())
+        service_repairs_queryset = list(
+            ServiceRepair.objects
+            .filter(equipments__id__in=equipment_ids)
+            .distinct()
+            .order_by('created_at')
+            .select_related('equipment_log')
+            .prefetch_related(
+                Prefetch('equipments', queryset=Equipment.objects.filter(is_created_equipment=False)),
+                'materials',
+            )
+        )
 
         for repair in service_repairs_queryset:
 
-            equipments = repair.equipments.filter(is_created_equipment=False)
+            equipments = repair.equipments.all()
             materials = repair.materials.all()
 
             equipment_log = getattr(repair, 'equipment_log', None)
@@ -697,36 +683,6 @@ class MasterListEquipmentV3ExportView(generics.ListAPIView):
 
     permission_classes = [IsAuthenticated, AllRoles]
     error_message = "Something went wrong while exporting your excel"
-
-    def once_displayed(self, queryset, fields):
-
-        field_counters = {f: Counter() for f in fields}
-
-        for eq in queryset:
-            for f in fields:
-                value = getattr(eq, f, None)
-
-                if value:
-                    field_counters[f][value] += 1
-
-        # Track which values have been displayed
-        displayed_fields = {f: set() for f in fields}
-
-
-        def display(field_name, value):
-            if not value:
-                return None
-            counts = field_counters[field_name]
-            displayed = displayed_fields[field_name]
-
-            if counts[value] == 1:  # only appears once in all queryset
-                return value
-            if value not in displayed:
-                displayed.add(value)
-                return value
-            return None  # duplicate after first display
-
-        return display
 
     def post(self, request, *args, **kwargs):
         equipment_nos = self.request.data.get('equipment_nos')
@@ -941,13 +897,14 @@ class MasterListEquipmentV2Views(BaseFeatureViewSet):
             if hasattr(self, "log_activity"):
                 self.log_activity(request, instance)
 
-        for repr in representative_equipment:
+        # Delete every equipment sharing the selected equipment numbers in one query
+        equipment_no_filter = reduce(
+            lambda acc, no: acc | Q(equipment_no__iexact=no),
+            [repr.equipment_no for repr in representative_equipment],
+            Q(),
+        )
 
-            queryset = self.model.objects.filter(
-                equipment_no__iexact=repr.equipment_no
-            )
-
-            queryset.delete()
+        self.model.objects.filter(equipment_no_filter).delete()
 
         return response_message_utils(
             message=getattr(self, "success_bulk_delete_message", "Successfully bulk deleted."),
