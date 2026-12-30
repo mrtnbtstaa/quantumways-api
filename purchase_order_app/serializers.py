@@ -252,14 +252,16 @@ class AddPurchaseOrderInTopManagementSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
 
-        if not str(attrs["po_control_no"]).startswith("F-") and attrs["po_control_no"]:
+        po_control_no = attrs.get("po_control_no")
+
+        if po_control_no and not str(po_control_no).startswith("F-"):
             raise_validation("PO Control No must always start with F-")
 
         if not str(attrs["pr_no"]).startswith("F-"):
             raise_validation("PR No must always start with F-")
 
-        if PurchaseOrder.objects.filter(po_control_no=attrs["po_control_no"]).exists():
-            raise_validation(f"PO Control No: {attrs["po_control_no"]} already exists")
+        if po_control_no and PurchaseOrder.objects.filter(po_control_no=po_control_no).exists():
+            raise_validation(f"PO Control No: {po_control_no} already exists")
 
         if PurchaseOrder.objects.filter(pr_no=attrs["pr_no"]).exists():
             raise_validation(f"PR No: {attrs["pr_no"]} already exists")
@@ -374,7 +376,7 @@ class ImportXlxsInPurchaseOrdersSerializer(BaseExcelImportSerializer):
         PurchaseAdditionalInformation.objects.create(
             purchase_order=purchase_order,
             for_delivery=str_to_bool(first.get("For Delivery", False)),
-            for_pick_up_by=first.get("For pick up by", ""),
+            for_pick_up_by=str_to_bool(first.get("For pick up by", False)),
             for_pick_up_by_text=first.get("For pick up by text", ""),
             remarks=first["Remarks"]
         )

@@ -132,7 +132,6 @@ class AddPurchaseRequestInTopManagementSerializer(serializers.ModelSerializer):
         input_formats=['%Y-%m-%d'],
         error_messages={"invalid": "Date needed must use this format: YYYY-MM-DD"}
     )
-    date_time = RequiredDateTimeField(blank_message="Date time cannot be blank")
     project_name = CustomCharField(
         blank_message="Project name cannot be blank",
         required_message="Project name is required"
@@ -155,7 +154,8 @@ class AddPurchaseRequestInTopManagementSerializer(serializers.ModelSerializer):
         required_message="Approved by is required"
     )
     approved_signature = Base64ImageField()
-    date_time = serializers.DateTimeField(
+    date_time = RequiredDateTimeField(
+        blank_message="Date time cannot be blank",
         input_formats=['%m/%d/%Y'],
         error_messages={"invalid": "Date time must use this format: MM/DD/YYYY"}
     )
@@ -350,7 +350,6 @@ class UpdatePurchaseRequestSerializer(serializers.ModelSerializer):
         blank_message="Date needed cannot be blank",
         error_messages={"invalid": "Date needed must use this format: YYYY-MM-DD"}
     )
-    date_time = RequiredDateTimeField(blank_message="Date time cannot be blank")
     project_name = CustomCharField(
         blank_message="Project name cannot be blank",
         required_message="Project name is required"
@@ -381,7 +380,8 @@ class UpdatePurchaseRequestSerializer(serializers.ModelSerializer):
     )
     requested_signature = Base64ImageField()
     approved_signature = Base64ImageField()
-    date_time = serializers.DateTimeField(
+    date_time = RequiredDateTimeField(
+        blank_message="Date time cannot be blank",
         format='%m/%d/%Y', input_formats=['%m/%d/%Y'],
         error_messages={"invalid": "Date time must use this format: MM/DD/YYYY"}
     )

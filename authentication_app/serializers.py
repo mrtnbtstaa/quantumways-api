@@ -631,13 +631,17 @@ class UsersUpdateInformationInAdminSerializer(serializers.Serializer):
         if is_field_empty(attrs.get('picture')):
             raise_validation("Picture cannot be blank")
 
-        if not is_valid_input_str(attrs["emergency_name"]):
+        emergency_name = attrs.get("emergency_name")
+
+        if emergency_name and not is_valid_input_str(emergency_name):
             raise_validation("Name should not contain numbers or special characters")
 
-        if not is_valid_contact_number(attrs["emergency_contact_number"]):
+        emergency_contact_number = attrs.get("emergency_contact_number")
+
+        if emergency_contact_number and not is_valid_contact_number(emergency_contact_number):
             raise_validation("Contact number must only contain digits")
 
-        if len(attrs["emergency_contact_number"]) > 11:
+        if emergency_contact_number and len(emergency_contact_number) > 11:
             raise_validation("Contact number must not exceed 11 digits")
 
         return attrs

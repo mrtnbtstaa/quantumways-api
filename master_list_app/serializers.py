@@ -791,6 +791,7 @@ class CreateEquipmentV2Serializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         equipment = str(validated_data.pop('equipment')).lower()
+        validated_data.pop('is_created_equipment', None)  # create() always marks V2 rows as originals
         equipment_obj = Equipment.objects.create(equipment=equipment, is_created_equipment=True, **validated_data)
 
         return equipment_obj

@@ -172,8 +172,10 @@ class AddDeliveryRecordSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
 
-        if DeliveryRecord.objects.filter(dr_no=attrs["dr_no"]).exists():
-            raise_validation(f"DR No: {attrs["dr_no"]} already exists")
+        dr_no = attrs.get("dr_no")
+
+        if dr_no and DeliveryRecord.objects.filter(dr_no=dr_no).exists():
+            raise_validation(f"DR No: {dr_no} already exists")
 
         if is_field_empty(attrs["document_revisions"]):
             raise_validation("Document revisions cannot be blank")

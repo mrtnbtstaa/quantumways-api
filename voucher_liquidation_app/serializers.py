@@ -140,8 +140,10 @@ class AddVoucherLiquidationSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
 
-        if VoucherLiquidation.objects.filter(voucher_no=attrs["voucher_no"]).exists():
-            raise_validation(f"Voucher no: {attrs["voucher_no"]} already exists")
+        voucher_no = attrs.get("voucher_no")
+
+        if voucher_no and VoucherLiquidation.objects.filter(voucher_no=voucher_no).exists():
+            raise_validation(f"Voucher no: {voucher_no} already exists")
 
         if is_field_empty(attrs["document_revisions"]):
             raise_validation("Document revisions cannot be blank")

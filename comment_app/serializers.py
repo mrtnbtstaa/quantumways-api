@@ -44,9 +44,10 @@ class UserSerializer(serializers.ModelSerializer):
 
         data = super().to_representation(instance)
 
-        user_profile = request.build_absolute_uri(getattr(getattr(instance, 'user_profile', None), 'picture', None).url)
+        picture_url = getattr(getattr(getattr(instance, 'user_profile', None), 'picture', None), 'url', None)
+        profile_image = request.build_absolute_uri(picture_url) if picture_url else None
 
-        data["profile_image"] = user_profile
+        data["profile_image"] = profile_image
 
         return data
 

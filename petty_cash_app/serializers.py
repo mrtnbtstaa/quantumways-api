@@ -128,8 +128,10 @@ class AddPettyCashInTopManagementSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
 
-        if PettyCash.objects.filter(control_no=attrs["control_no"]).exists():
-            raise_validation(f"Control No: {attrs["control_no"]} already exists")
+        control_no = attrs.get("control_no")
+
+        if control_no and PettyCash.objects.filter(control_no=control_no).exists():
+            raise_validation(f"Control No: {control_no} already exists")
 
         if is_field_empty(attrs["document_revisions"]):
             raise_validation("Document revisions cannot be blank")
